@@ -232,7 +232,7 @@ spec:
                   ClusterFireboltEngineClass of the same name. Engine spec fields
                   take precedence over class fields; operator defaults sit beneath
                   both. A namespaced object of the same name is an explicit override
-                  of the cluster SKU.
+                  of the cluster class.
 
                   Mutable: changing the reference (or editing the resolved class's
                   spec) triggers a new blue-green generation, just like any other

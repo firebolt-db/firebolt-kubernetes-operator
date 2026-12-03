@@ -193,7 +193,7 @@ func TestResolveFireboltEngineClassInfo_ClusterFallback(t *testing.T) {
 			t.Error("info.Hash empty, want a content hash so a catalog edit rolls")
 		}
 		if info.Template == nil || info.Template.Spec.NodeSelector["node.kubernetes.io/instance-type"] != "c6id.2xlarge" {
-			t.Errorf("info.Template missing cluster SKU nodeSelector, got %+v", info.Template)
+			t.Errorf("info.Template missing cluster class nodeSelector, got %+v", info.Template)
 		}
 		if info.Template.Spec.ServiceAccountName != "" {
 			t.Error("cluster catalog must not carry serviceAccountName")
@@ -212,7 +212,7 @@ func TestResolveFireboltEngineClassInfo_ClusterFallback(t *testing.T) {
 			t.Fatalf("resolveFireboltEngineClassInfo: %v", err)
 		}
 		if info.Template == nil || info.Template.Spec.NodeSelector["node.kubernetes.io/instance-type"] != "c6id.2xlarge" {
-			t.Errorf("want cluster SKU; namespaced class in ns-b must not satisfy ns-a, got %+v", info.Template)
+			t.Errorf("want cluster class; namespaced class in ns-b must not satisfy ns-a, got %+v", info.Template)
 		}
 	})
 
@@ -234,7 +234,7 @@ func TestResolveFireboltEngineClassInfo_ClusterFallback(t *testing.T) {
 			t.Errorf("want namespaced override SA s-amd-co-sa, got %+v", info.Template)
 		}
 		if info.Template.Spec.NodeSelector["node.kubernetes.io/instance-type"] != "" {
-			t.Error("namespaced class won; cluster SKU nodeSelector must not leak through")
+			t.Error("namespaced class won; cluster class nodeSelector must not leak through")
 		}
 	})
 

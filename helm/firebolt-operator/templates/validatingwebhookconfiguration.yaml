@@ -73,7 +73,7 @@ webhooks:
       {{- end }}
     # CREATE and UPDATE reject operator-owned paths and namespace-resolved
     # identifiers. DELETE is omitted: the catalog is shared and plane-owned;
-    # engines that still name a deleted SKU emit EngineClassNotFound and
+    # engines that still name a deleted cluster class emit EngineClassNotFound and
     # keep the last applied pods.
     rules:
       - operations: ["CREATE", "UPDATE"]

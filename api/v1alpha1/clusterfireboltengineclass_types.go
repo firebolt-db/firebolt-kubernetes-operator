@@ -21,7 +21,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// ClusterFireboltEngineClassSpec is the SKU-only catalog payload.
+// ClusterFireboltEngineClassSpec is the namespace-independent payload.
 //
 // It carries a pod-template fragment: instance type / family, engine
 // container resources, node affinity / tolerations, and init-container
@@ -35,8 +35,8 @@ import (
 // customEngineConfig stay on the namespaced FireboltEngineClass /
 // FireboltEnginePreset / engine spec.
 type ClusterFireboltEngineClassSpec struct {
-	// Template is the SKU pod template merged into engines that resolve
-	// this catalog object. See the type-level doc for the SKU-only lock
+	// Template is the pod template merged into engines that resolve
+	// this catalog object. See the type-level doc for the namespace-independent restriction
 	// and the operator-owned paths the validating webhook rejects.
 	//
 	// The CRD schema for template.metadata is patched post-controller-gen
@@ -49,12 +49,14 @@ type ClusterFireboltEngineClassSpec struct {
 // +kubebuilder:resource:scope=Cluster,shortName=cfirengc
 // +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
 
-// ClusterFireboltEngineClass is a cluster-scoped SKU catalog entry.
+// ClusterFireboltEngineClass is a cluster-scoped provisioning configuration
+// that every namespace can use, for example the node pool, instance type,
+// and resources an engine runs on.
 // Engines select it by name through spec.engineClassRef. The operator
 // resolves that name to a namespaced FireboltEngineClass if one exists
 // in the engine's namespace, otherwise to this cluster object.
 //
-// The catalog is SKU-only: instance type, resources, and node setup.
+// It is namespace-independent: instance type, resources, and node setup.
 // Namespaced references belong on the namespaced FireboltEngineClass or
 // FireboltEnginePreset, not here: ServiceAccount name, Secret refs, and
 // IAM annotations for identity, ConfigMap refs, claim volumes, and

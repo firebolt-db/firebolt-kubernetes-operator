@@ -50,7 +50,7 @@ func (v *ClusterFireboltEngineClassCustomValidator) ValidateCreate(
 	return nil, validateClusterFireboltEngineClassSpec(cc).ToAggregate()
 }
 
-// ValidateUpdate enforces the same SKU-only and operator-owned-path
+// ValidateUpdate enforces the same namespace-independent and operator-owned-path
 // rejection set as ValidateCreate.
 func (v *ClusterFireboltEngineClassCustomValidator) ValidateUpdate(
 	_ context.Context, _, cc *ClusterFireboltEngineClass,
@@ -69,5 +69,5 @@ func (v *ClusterFireboltEngineClassCustomValidator) ValidateDelete(
 func validateClusterFireboltEngineClassSpec(cc *ClusterFireboltEngineClass) field.ErrorList {
 	base := field.NewPath("spec", "template")
 	errs := ValidateOperatorOwnedPodTemplate(&cc.Spec.Template, base)
-	return append(errs, ValidateClusterEngineClassSKUOnly(&cc.Spec.Template, base)...)
+	return append(errs, ValidateClusterEngineClassNamespaceIndependent(&cc.Spec.Template, base)...)
 }

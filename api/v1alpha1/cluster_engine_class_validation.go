@@ -24,7 +24,7 @@ import (
 // clusterClassIAMAnnotationKeys are pod-annotation keys that bind a
 // namespace-resolved IAM identity (kube2iam / kiam role, IRSA). They
 // belong on the ServiceAccount the FireboltEnginePreset names, not on
-// a cluster-scoped SKU catalog object visible to every namespace.
+// a cluster-scoped object visible to every namespace.
 const (
 	annotationIAMRole    = "iam.amazonaws.com/role"
 	annotationEKSRoleARN = "eks.amazonaws.com/role-arn"
@@ -35,7 +35,7 @@ var clusterClassIAMAnnotationKeys = []string{
 	annotationEKSRoleARN,
 }
 
-const clusterClassSKUOnlyDetail = "ClusterFireboltEngineClass is SKU-only; " +
+const clusterClassNamespaceIndependentDetail = "ClusterFireboltEngineClass is namespace-independent; " +
 	"namespace-resolved identifiers belong on FireboltEnginePreset"
 
 // clusterClassNamespacedRefDetail explains the ConfigMap and PVC
@@ -45,11 +45,11 @@ const clusterClassSKUOnlyDetail = "ClusterFireboltEngineClass is SKU-only; " +
 // bare ConfigMap or claim name binds to whatever happens to exist in each
 // consumer's namespace: the same object renders differently per namespace,
 // or wedges the pod on a missing reference the catalog author cannot see.
-const clusterClassNamespacedRefDetail = "ClusterFireboltEngineClass is SKU-only; " +
+const clusterClassNamespacedRefDetail = "ClusterFireboltEngineClass is namespace-independent; " +
 	"a cluster-scoped catalog cannot reference a namespaced object that may not exist in a " +
 	"consumer's namespace — move it to the namespaced FireboltEngineClass or FireboltEnginePreset"
 
-// ValidateClusterEngineClassSKUOnly rejects every namespaced reference a
+// ValidateClusterEngineClassNamespaceIndependent rejects every namespaced reference a
 // ClusterFireboltEngineClass template could carry:
 //
 //   - serviceAccountName and imagePullSecrets;
@@ -63,7 +63,7 @@ const clusterClassNamespacedRefDetail = "ClusterFireboltEngineClass is SKU-only;
 // This is the enforcement half of the namespaced/cluster split — the
 // namespaced FireboltEngineClass exists precisely because its template
 // may name ServiceAccounts, Secrets, ConfigMaps, and claims; the cluster
-// catalog carries SKU shape only.
+// catalog carries namespace-independent settings only.
 //
 // The set above is complete against the render surface rather than against
 // all of PodTemplateSpec. overlayPresetPodSpec merges a class template into
@@ -76,7 +76,7 @@ const clusterClassNamespacedRefDetail = "ClusterFireboltEngineClass is SKU-only;
 //
 // Operator-owned paths are rejected separately by
 // ValidateOperatorOwnedPodTemplate.
-func ValidateClusterEngineClassSKUOnly(template *corev1.PodTemplateSpec, base *field.Path) field.ErrorList {
+func ValidateClusterEngineClassNamespaceIndependent(template *corev1.PodTemplateSpec, base *field.Path) field.ErrorList {
 	if template == nil {
 		return nil
 	}
@@ -86,12 +86,12 @@ func ValidateClusterEngineClassSKUOnly(template *corev1.PodTemplateSpec, base *f
 	if template.Spec.ServiceAccountName != "" {
 		errs = append(errs, field.Forbidden(
 			specPath.Child("serviceAccountName"),
-			clusterClassSKUOnlyDetail+": serviceAccountName"))
+			clusterClassNamespaceIndependentDetail+": serviceAccountName"))
 	}
 	if len(template.Spec.ImagePullSecrets) > 0 {
 		errs = append(errs, field.Forbidden(
 			specPath.Child("imagePullSecrets"),
-			clusterClassSKUOnlyDetail+": imagePullSecrets"))
+			clusterClassNamespaceIndependentDetail+": imagePullSecrets"))
 	}
 	for i := range template.Spec.ResourceClaims {
 		errs = append(errs, field.Forbidden(
@@ -104,7 +104,7 @@ func ValidateClusterEngineClassSKUOnly(template *corev1.PodTemplateSpec, base *f
 		if _, ok := template.Annotations[key]; ok {
 			errs = append(errs, field.Forbidden(
 				annPath.Key(key),
-				clusterClassSKUOnlyDetail+": IAM annotation"))
+				clusterClassNamespaceIndependentDetail+": IAM annotation"))
 		}
 	}
 
@@ -113,7 +113,7 @@ func ValidateClusterEngineClassSKUOnly(template *corev1.PodTemplateSpec, base *f
 		volPath := specPath.Child("volumes").Index(i)
 		if refs := VolumeSecretRefs(vol); len(refs) > 0 {
 			errs = append(errs, field.Forbidden(
-				volPath, clusterClassSKUOnlyDetail+": Secret volume"))
+				volPath, clusterClassNamespaceIndependentDetail+": Secret volume"))
 		}
 		errs = append(errs, forbidNamespacedVolumeRefs(vol, volPath)...)
 	}
@@ -131,7 +131,7 @@ func forbidContainerNamespacedRefs(containers []corev1.Container, base *field.Pa
 		if refs := ContainerSecretRefs(&containers[i]); len(refs) > 0 {
 			errs = append(errs, field.Forbidden(
 				base.Index(i),
-				clusterClassSKUOnlyDetail+": Secret env"))
+				clusterClassNamespaceIndependentDetail+": Secret env"))
 		}
 		if refs := containerConfigMapRefs(&containers[i]); len(refs) > 0 {
 			errs = append(errs, field.Forbidden(

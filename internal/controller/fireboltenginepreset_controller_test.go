@@ -54,9 +54,9 @@ func TestFireboltEnginePresetReconcile_CountsNamespaceEngines(t *testing.T) {
 		WithScheme(sch).
 		WithObjects(
 			defaults,
-			newEngineFixture("a", "firebolt", "sku-a"),
+			newEngineFixture("a", "firebolt", "class-a"),
 			newEngineFixture("b", "firebolt", ""),
-			newEngineFixture("c", "other-ns", "sku-a"),
+			newEngineFixture("c", "other-ns", "class-a"),
 		).
 		WithStatusSubresource(&computev1alpha1.FireboltEnginePreset{}).
 		Build()

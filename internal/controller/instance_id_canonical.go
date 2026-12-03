@@ -241,7 +241,7 @@ func (r *FireboltInstanceReconciler) resolvedBoundEngineImage(
 // resolvedBoundEngineClassInfo resolves spec.engineClassRef the way the
 // engine reconciler does: the FireboltEngineClass in the engine's
 // namespace first, then the cluster-scoped ClusterFireboltEngineClass of
-// the same name. Engines bound to the shared SKU catalog have no
+// the same name. Engines bound to the shared cluster class have no
 // namespaced class at all, so stopping at the first miss would report
 // ImageResolveFailed for every one of them and never lowercase the id.
 func (r *FireboltInstanceReconciler) resolvedBoundEngineClassInfo(

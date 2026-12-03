@@ -114,7 +114,7 @@ clusters as a debugging shortcut. Follow the E2E guide for preparation and waits
 - Builders and drift detection must use the same `effective*` helpers. Keep Preset
   overlays aligned when adding inherited fields; retain empty-Preset equivalence.
 - Preserve namespaced-first class resolution and Engine → Preset → class → default
-  precedence for fields those objects support. Keep cluster classes SKU-only.
+  precedence for fields those objects support. Keep cluster classes namespace-independent.
 - Do not add CRD defaults to inherited `rollout` or `drainCheckEnabled` fields;
   apply defaults last in the resolver so omission still permits inheritance.
 - Keep pod-affecting comparisons separate from policies read live. Reuse the shared

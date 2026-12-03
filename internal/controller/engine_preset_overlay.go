@@ -74,7 +74,7 @@ func presetAsEngineSpec(d *FireboltEnginePresetInfo) *computev1alpha1.FireboltEn
 // overlayPresetOnClass folds Preset over the class using the same
 // merge keys as engine-over-class. The result is consumed as classInfo
 // by effective*, so the live resolution order is
-// engine > Preset > class > operator default. SKU-shaped class
+// engine > Preset > class > operator default. Class-only
 // fields (rollout, autoStop, uiSidecar, drain checks) pass through
 // unchanged. Class Hash is preserved so AnnotationEngineClassHash
 // still means the class template only.

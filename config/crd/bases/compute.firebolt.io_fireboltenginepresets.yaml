@@ -68,7 +68,7 @@ spec:
               impossible. The object is not\nselected by engines: customers keep referencing
               a class name (or no\nclass).\n\nThe carried fields are the namespace-resolved
               identifiers and\nconfig fragments that are shared by every engine in
-              the namespace\n(service account, credential env, storage, customEngineConfig).\nSKU-shaped
+              the namespace\n(service account, credential env, storage, customEngineConfig).\nProvisioning
               settings (resources, instance type, rollout, autoStop,\nuiSidecar) stay
               on FireboltEngineClass."
             properties:

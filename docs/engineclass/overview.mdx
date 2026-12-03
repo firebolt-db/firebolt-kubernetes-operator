@@ -6,7 +6,7 @@ sidebarTitle: Overview
 
 ## Overview
 
-`FireboltEngineClass` is an optional namespaced resource that holds reusable FireboltEngine settings: a pod-template fragment plus defaults for `storage`, `customEngineConfig`, `rollout`, `drainCheckEnabled`, `drainCheckInterval`, and `autoStop`. Engines reference a class by name through `spec.engineClassRef`. The Firebolt Operator resolves that name namespaced-first: a `FireboltEngineClass` in the Engine's namespace if present, otherwise a [`ClusterFireboltEngineClass`](../crd-reference/clusterfireboltengineclass-crd-reference) of the same name. A namespaced object of the same name is an explicit override of the cluster SKU.
+`FireboltEngineClass` is an optional namespaced resource that holds reusable FireboltEngine settings: a pod-template fragment plus defaults for `storage`, `customEngineConfig`, `rollout`, `drainCheckEnabled`, `drainCheckInterval`, and `autoStop`. Engines reference a class by name through `spec.engineClassRef`. The Firebolt Operator resolves that name namespaced-first: a `FireboltEngineClass` in the Engine's namespace if present, otherwise a [`ClusterFireboltEngineClass`](../crd-reference/clusterfireboltengineclass-crd-reference) of the same name. A namespaced object of the same name is an explicit override of the cluster class.
 
 Each inherited field resolves the engine value first, then the namespace `FireboltEnginePreset` value, then the resolved class value, then the Firebolt Operator's default. An engine that sets a field owns it. The class fills it in otherwise.
 

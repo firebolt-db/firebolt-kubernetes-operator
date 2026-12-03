@@ -25,7 +25,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation/field"
 )
 
-func validSKUTemplate() *corev1.PodTemplateSpec {
+func validClusterClassTemplate() *corev1.PodTemplateSpec {
 	return &corev1.PodTemplateSpec{
 		Spec: corev1.PodSpec{
 			NodeSelector: map[string]string{"node.kubernetes.io/instance-type": "c6id.2xlarge"},
@@ -42,14 +42,14 @@ func validSKUTemplate() *corev1.PodTemplateSpec {
 	}
 }
 
-func TestValidateClusterEngineClassSKUOnly_AcceptsSKUTemplate(t *testing.T) {
-	errs := ValidateClusterEngineClassSKUOnly(validSKUTemplate(), field.NewPath("spec", "template"))
+func TestValidateClusterEngineClassNamespaceIndependent_AcceptsClusterClassTemplate(t *testing.T) {
+	errs := ValidateClusterEngineClassNamespaceIndependent(validClusterClassTemplate(), field.NewPath("spec", "template"))
 	if len(errs) != 0 {
-		t.Fatalf("valid SKU template rejected: %v", errs.ToAggregate())
+		t.Fatalf("valid cluster class template rejected: %v", errs.ToAggregate())
 	}
 }
 
-// TestValidateClusterEngineClassSKUOnly_AcceptsNamespaceIndependentVolumes
+// TestValidateClusterEngineClassNamespaceIndependent_AcceptsNamespaceIndependentVolumes
 // pins the other edge of the ConfigMap/PVC rejection: a volume source is
 // forbidden because it binds an object the catalog author cannot see in the
 // consumer's namespace, not because it is storage. emptyDir and downwardAPI
@@ -60,8 +60,8 @@ func TestValidateClusterEngineClassSKUOnly_AcceptsSKUTemplate(t *testing.T) {
 // The claim template here deliberately carries neither dataSource nor
 // dataSourceRef. Those two are the seam where an ephemeral volume stops
 // being namespace-independent, and the rejection cases cover them.
-func TestValidateClusterEngineClassSKUOnly_AcceptsNamespaceIndependentVolumes(t *testing.T) {
-	tmpl := validSKUTemplate()
+func TestValidateClusterEngineClassNamespaceIndependent_AcceptsNamespaceIndependentVolumes(t *testing.T) {
+	tmpl := validClusterClassTemplate()
 	storageClass := "gp3"
 	tmpl.Spec.Volumes = []corev1.Volume{
 		{
@@ -93,13 +93,13 @@ func TestValidateClusterEngineClassSKUOnly_AcceptsNamespaceIndependentVolumes(t 
 			},
 		},
 	}
-	errs := ValidateClusterEngineClassSKUOnly(tmpl, field.NewPath("spec", "template"))
+	errs := ValidateClusterEngineClassNamespaceIndependent(tmpl, field.NewPath("spec", "template"))
 	if len(errs) != 0 {
 		t.Fatalf("namespace-independent volumes rejected: %v", errs.ToAggregate())
 	}
 }
 
-func TestValidateClusterEngineClassSKUOnly_RejectsNamespaceIdentifiers(t *testing.T) {
+func TestValidateClusterEngineClassNamespaceIndependent_RejectsNamespaceIdentifiers(t *testing.T) {
 	tests := []struct {
 		name      string
 		mutate    func(*corev1.PodTemplateSpec)
@@ -331,9 +331,9 @@ func TestValidateClusterEngineClassSKUOnly_RejectsNamespaceIdentifiers(t *testin
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			tmpl := validSKUTemplate()
+			tmpl := validClusterClassTemplate()
 			tc.mutate(tmpl)
-			errs := ValidateClusterEngineClassSKUOnly(tmpl, field.NewPath("spec", "template"))
+			errs := ValidateClusterEngineClassNamespaceIndependent(tmpl, field.NewPath("spec", "template"))
 			if len(errs) == 0 {
 				t.Fatal("expected rejection, got none")
 			}
@@ -341,8 +341,8 @@ func TestValidateClusterEngineClassSKUOnly_RejectsNamespaceIdentifiers(t *testin
 			if !strings.Contains(got, tc.wantField) {
 				t.Errorf("error %q does not name %q", got, tc.wantField)
 			}
-			if !strings.Contains(got, "SKU-only") {
-				t.Errorf("error %q does not explain the SKU-only lock", got)
+			if !strings.Contains(got, "namespace-independent") {
+				t.Errorf("error %q does not explain the namespace-independent restriction", got)
 			}
 		})
 	}

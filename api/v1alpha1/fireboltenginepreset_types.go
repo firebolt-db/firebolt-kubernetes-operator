@@ -48,7 +48,7 @@ const FireboltEnginePresetDefaultName = "firebolt"
 // The carried fields are the namespace-resolved identifiers and
 // config fragments that are shared by every engine in the namespace
 // (service account, credential env, storage, customEngineConfig).
-// SKU-shaped settings (resources, instance type, rollout, autoStop,
+// Provisioning settings (resources, instance type, rollout, autoStop,
 // uiSidecar) stay on FireboltEngineClass.
 type FireboltEnginePresetSpec struct {
 	// Template is the pod-template fragment merged under every engine
