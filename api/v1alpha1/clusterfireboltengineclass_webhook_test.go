@@ -45,10 +45,10 @@ func validClusterFireboltEngineClass() *ClusterFireboltEngineClass {
 	}
 }
 
-func TestClusterFireboltEngineClassValidator_CreateAcceptsSKU(t *testing.T) {
+func TestClusterFireboltEngineClassValidator_CreateAcceptsClusterClass(t *testing.T) {
 	v := &ClusterFireboltEngineClassCustomValidator{}
 	if _, err := v.ValidateCreate(context.Background(), validClusterFireboltEngineClass()); err != nil {
-		t.Fatalf("ValidateCreate: unexpected error on SKU-only spec: %v", err)
+		t.Fatalf("ValidateCreate: unexpected error on namespace-independent spec: %v", err)
 	}
 }
 
@@ -58,7 +58,7 @@ func TestClusterFireboltEngineClassValidator_RejectsServiceAccount(t *testing.T)
 	v := &ClusterFireboltEngineClassCustomValidator{}
 	_, err := v.ValidateCreate(context.Background(), cc)
 	if err == nil {
-		t.Fatal("ValidateCreate: expected SKU-only rejection of serviceAccountName")
+		t.Fatal("ValidateCreate: expected namespace-independent rejection of serviceAccountName")
 	}
 	if !strings.Contains(err.Error(), "serviceAccountName") {
 		t.Errorf("error %q does not name serviceAccountName", err.Error())

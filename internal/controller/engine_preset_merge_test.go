@@ -160,10 +160,10 @@ func TestOverlayPresetOnClass_StorageAndConfig(t *testing.T) {
 	}
 }
 
-func TestOverlayPresetOnClass_DoesNotInheritSKUFields(t *testing.T) {
+func TestOverlayPresetOnClass_DoesNotInheritClassOnlyFields(t *testing.T) {
 	graceful := computev1alpha1.RolloutGraceful
 	class := newFireboltEngineClassInfo(&computev1alpha1.FireboltEngineClass{
-		ObjectMeta: metav1.ObjectMeta{Name: "sku"},
+		ObjectMeta: metav1.ObjectMeta{Name: "provisioning"},
 		Spec: computev1alpha1.FireboltEngineClassSpec{
 			Template:  corev1.PodTemplateSpec{Spec: corev1.PodSpec{ServiceAccountName: "class-sa"}},
 			UISidecar: ptr(true),

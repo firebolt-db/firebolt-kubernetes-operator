@@ -309,7 +309,7 @@ func engineTemplate(spec *EngineSpec) *corev1.PodTemplateSpec {
 // object-storage config (customEngineConfig.storage.managed_table_bucket_name).
 // Resolution is namespaced-first: FireboltEngineClass in this namespace,
 // otherwise ClusterFireboltEngineClass of the same name. The cluster
-// catalog is SKU-only and never carries storage, so a cluster hit is
+// catalog is namespace-independent and never carries storage, so a cluster hit is
 // false. A referencing engine that sets no --bucket inherits the
 // namespaced class's config, so this lets `engine create` tell whether
 // the effective config will actually have a bucket rather than only

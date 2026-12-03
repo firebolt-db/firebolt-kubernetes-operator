@@ -32,7 +32,7 @@ limitations under the License.
 // operator-owned-field writes over the network, the namespaced class
 // deletion guard refuses DELETE while a bound engine exists, and
 // ClusterFireboltEngineClass DELETE is admitted while engines still
-// name the SKU.
+// name the cluster class.
 // Regressions in cert wiring, the rendered Service / WebhookConfig
 // paths, or the validator setup would otherwise only surface at
 // install time in a customer cluster.
@@ -627,7 +627,7 @@ func TestWebhook_FireboltEngineClass_RefusesDeleteWhileBound(t *testing.T) {
 
 // TestWebhook_ClusterFireboltEngineClass_AllowsDeleteWhileEnginesExist
 // pins the catalog delete contract over the wire: DELETE is not in
-// the webhook rules, and a cluster SKU can be removed while engines
+// the webhook rules, and a cluster class can be removed while engines
 // still name it. The unit test on ValidateDelete cannot see a DELETE
 // operation being re-added to the helm chart / this registration.
 func TestWebhook_ClusterFireboltEngineClass_AllowsDeleteWhileEnginesExist(t *testing.T) {
@@ -636,7 +636,7 @@ func TestWebhook_ClusterFireboltEngineClass_AllowsDeleteWhileEnginesExist(t *tes
 	defer cancel()
 
 	cc := &computev1alpha1.ClusterFireboltEngineClass{
-		ObjectMeta: metav1.ObjectMeta{Name: "sku-delete-allowed"},
+		ObjectMeta: metav1.ObjectMeta{Name: "cluster-class-delete-allowed"},
 		Spec: computev1alpha1.ClusterFireboltEngineClassSpec{
 			Template: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{
@@ -676,7 +676,7 @@ func TestWebhook_ClusterFireboltEngineClass_AllowsDeleteWhileEnginesExist(t *tes
 	})
 
 	if err := suite.cli.Delete(ctx, cc); err != nil {
-		t.Fatalf("Delete cluster class: expected admission to allow delete while engines still name the SKU, got %v", err)
+		t.Fatalf("Delete cluster class: expected admission to allow delete while engines still name the cluster class, got %v", err)
 	}
 }
 

@@ -1,35 +1,35 @@
 ---
 title: ClusterFireboltEngineClass CRD reference
-description: Spec and SKU-only template fields for ClusterFireboltEngineClass.
+description: Spec and namespace-independent template fields for ClusterFireboltEngineClass.
 sidebarTitle: ClusterFireboltEngineClass CRD reference
 ---
 
 ## Spec reference
 
-`ClusterFireboltEngineClass` is a cluster-scoped SKU catalog. Engines select it by name through `spec.engineClassRef`. The Firebolt Operator resolves that name namespaced-first: a [`FireboltEngineClass`](./fireboltengineclass-crd-reference) in the Engine's namespace if present, otherwise this cluster object.
+`ClusterFireboltEngineClass` is a cluster-scoped provisioning configuration that every namespace can use. Platform teams define it once, for example the node pool, instance type, and resources an engine runs on, and engines pick it by name instead of repeating those settings. Engines select it by name through `spec.engineClassRef`. The Firebolt Operator resolves that name namespaced-first: a [`FireboltEngineClass`](./fireboltengineclass-crd-reference) in the Engine's namespace if present, otherwise this cluster object.
 
-The catalog carries only `spec.template`. Namespaced references (ServiceAccount name, Secret refs, IAM annotations, ConfigMap refs, `persistentVolumeClaim` volumes, resource claims) and non-template Engine settings (`storage`, `customEngineConfig`, `rollout`, `drainCheckEnabled`, `drainCheckInterval`, `autoStop`, `uiSidecar`) stay on [`FireboltEnginePreset`](./fireboltenginepreset-crd-reference), [`FireboltEngineClass`](./fireboltengineclass-crd-reference), or the Engine spec.
+It carries only `spec.template`. Namespaced references (ServiceAccount name, Secret refs, IAM annotations, ConfigMap refs, `persistentVolumeClaim` volumes, resource claims) and non-template Engine settings (`storage`, `customEngineConfig`, `rollout`, `drainCheckEnabled`, `drainCheckInterval`, `autoStop`, `uiSidecar`) stay on [`FireboltEnginePreset`](./fireboltenginepreset-crd-reference), [`FireboltEngineClass`](./fireboltengineclass-crd-reference), or the Engine spec.
 
 The operator does not reconcile this object. Cluster admins or a cell manager author it; Engine reconcilers consume it read-only.
 
 | Field | Required | Default | Description |
 |---|---|---|---|
-| `spec.template` | **Yes** | – | [`PodTemplateSpec`](https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-template-v1/) merged under each Engine that resolves this catalog object. See [SKU-only fields](#sku-only-fields) and [EngineClass configuration inheritance](../engineclass/configuration-inheritance). |
+| `spec.template` | **Yes** | – | [`PodTemplateSpec`](https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-template-v1/) merged under each Engine that resolves this catalog object. See [Allowed fields](#allowed-fields) and [EngineClass configuration inheritance](../engineclass/configuration-inheritance). |
 
 A catalog edit to `spec.template` reshapes the rendered engine pod, so it rolls a new blue-green generation on every Engine that resolved to this object.
 
-## SKU-only fields
+## Allowed fields
 
 The validating webhook and the Engine resolver reject every namespaced reference on `spec.template`. A cluster-scoped object has no namespace of its own, so such a name would bind to whatever happens to exist in each consuming namespace, and the same catalog entry would render differently per namespace, or not at all:
 
 | Path | Allowed | Notes |
 |---|---|---|
 | `spec.template.spec.nodeSelector` | Yes | Instance type / family. |
-| `spec.template.spec.tolerations` | Yes | Node taints for the SKU pool. |
-| `spec.template.spec.affinity` | Yes | SKU placement. |
+| `spec.template.spec.tolerations` | Yes | Node taints for the dedicated node pool. |
+| `spec.template.spec.affinity` | Yes | Node placement. |
 | `spec.template.spec.initContainers` | Yes | Node setup. Secret and ConfigMap env, and Secret, ConfigMap, and claim volumes, are rejected. |
 | `spec.template.spec.containers[name=="engine"].image` | Yes | Optional default engine image. |
-| `spec.template.spec.containers[name=="engine"].resources` | Yes | SKU resource requests and limits. |
+| `spec.template.spec.containers[name=="engine"].resources` | Yes | Engine resource requests and limits. |
 | `spec.template.spec.automountServiceAccountToken` | Yes | Not a namespaced identifier. Unset keeps the Kubernetes default (`true`). |
 | `spec.template.spec.serviceAccountName` | No | Belongs on FireboltEnginePreset. |
 | `spec.template.spec.imagePullSecrets` | No | Namespace-resolved Secret names. |
@@ -57,4 +57,4 @@ s-amd-co   24h
 
 ## Deletion
 
-Catalog delete is allowed. Engines that still name the object emit a Warning `EngineClassNotFound` Event, keep the last applied pods, and retry until the SKU is restored or `spec.engineClassRef` is cleared or overridden by a namespaced `FireboltEngineClass` of the same name.
+Catalog delete is allowed. Engines that still name the object emit a Warning `EngineClassNotFound` Event, keep the last applied pods, and retry until the cluster class is restored or `spec.engineClassRef` is cleared or overridden by a namespaced `FireboltEngineClass` of the same name.

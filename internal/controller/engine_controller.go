@@ -287,7 +287,7 @@ func (r *FireboltEngineReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	// computeEngineReconcile merges the class template / storage / config.
 	//
 	// Fail-closed (missing class, Ready=False/OperatorOwnedFieldSet, or
-	// a catalog live spec that fails SKU-only / operator-owned checks)
+	// a catalog live spec that fails namespace-independent / operator-owned checks)
 	// is a render gate: it applies in stable, stopped, and creating,
 	// the same window as the Instance gate. switching / draining /
 	// cleaning already hold rendered resources and must finish even if
@@ -302,7 +302,7 @@ func (r *FireboltEngineReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 	//
 	// errFireboltEngineClassUnready is treated differently: the class
 	// exists but is inadmissible (namespaced Ready=False/OperatorOwnedFieldSet,
-	// or a catalog live spec that fails the SKU-only / owned-path check).
+	// or a catalog live spec that fails the namespace-independent / owned-path check).
 	// handleFireboltEngineClassError surfaces
 	// ConditionReady=False/FireboltEngineClassUnready on the engine and
 	// refuses to render a StatefulSet off it.
@@ -1558,7 +1558,7 @@ func (r *FireboltEngineReconciler) resolveFireboltEngineClassInfo(ctx context.Co
 // resolveClusterFireboltEngineClassInfo is the namespaced-miss fallback:
 // Get ClusterFireboltEngineClass/<name>. Missing both objects is the
 // existing not-found gate. The live spec is re-validated here (operator-
-// owned paths and SKU-only) because no catalog controller stamps Ready.
+// owned paths and namespace-independent) because no catalog controller stamps Ready.
 func (r *FireboltEngineReconciler) resolveClusterFireboltEngineClassInfo(ctx context.Context, engine *computev1alpha1.FireboltEngine) (*FireboltEngineClassInfo, error) {
 	cc := &computev1alpha1.ClusterFireboltEngineClass{}
 	if err := r.Get(ctx, client.ObjectKey{Name: *engine.Spec.EngineClassRef}, cc); err != nil {
@@ -1579,7 +1579,7 @@ func (r *FireboltEngineReconciler) resolveClusterFireboltEngineClassInfo(ctx con
 func clusterClassLiveSpecErrors(template *corev1.PodTemplateSpec) field.ErrorList {
 	base := field.NewPath("spec", "template")
 	errs := computev1alpha1.ValidateOperatorOwnedPodTemplate(template, base)
-	return append(errs, computev1alpha1.ValidateClusterEngineClassSKUOnly(template, base)...)
+	return append(errs, computev1alpha1.ValidateClusterEngineClassNamespaceIndependent(template, base)...)
 }
 
 var (

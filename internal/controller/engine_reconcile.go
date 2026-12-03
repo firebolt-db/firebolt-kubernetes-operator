@@ -259,7 +259,7 @@ func newFireboltEngineClassInfo(ec *computev1alpha1.FireboltEngineClass) *Firebo
 
 // newClusterFireboltEngineClassInfo wraps a ClusterFireboltEngineClass
 // into the same merge info the namespaced class uses. Only Template
-// is populated: the catalog is SKU-only, so storage / rollout /
+// is populated: the catalog is namespace-independent, so storage / rollout /
 // autoStop stay empty and fall through to Preset or the operator default.
 func newClusterFireboltEngineClassInfo(cc *computev1alpha1.ClusterFireboltEngineClass) *FireboltEngineClassInfo {
 	if cc == nil {

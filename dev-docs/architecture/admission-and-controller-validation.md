@@ -26,7 +26,7 @@ The implementation should share validation functions between webhook and control
 | External PostgreSQL Secret reference | Webhook rejects an empty name; CEL fixes replicas at one | Metadata preflight reports `PostgresSecretPreflightFailed` when the Secret input is unusable |
 | Instance gateway or metadata pod template | Shared operator-authority rules reject owned paths | `validateInstanceTemplates` reports `TemplateRejected` and skips the offending component |
 | EngineClass pod template | Shared rules reject owned paths | EngineClass readiness reports `OperatorOwnedFieldSet`; consuming Engines refuse to render from that class |
-| ClusterFireboltEngineClass SKU-only / owned paths | Webhook rejects | Engine resolver re-validates the live spec and refuses to render (`FireboltEngineClassUnready`) |
+| ClusterFireboltEngineClass namespace-independent / owned paths | Webhook rejects | Engine resolver re-validates the live spec and refuses to render (`FireboltEngineClassUnready`) |
 | EngineClass deletion while referenced | Delete webhook rejects the request | Finalizer holds deletion and reports `DeletionBlocked` with the bound-Engine count |
 | ClusterFireboltEngineClass deletion | Delete is allowed | Engines emit Warning `EngineClassNotFound` and keep the last applied StatefulSet |
 | Missing EngineClass reference | Engine webhook rejects the write | Engine resolution emits Warning `EngineClassNotFound` and retries with backoff |

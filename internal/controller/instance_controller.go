@@ -968,7 +968,7 @@ func (r *FireboltInstanceReconciler) SetupWithManagerNamed(mgr ctrl.Manager, nam
 			&computev1alpha1.ClusterFireboltEngineClass{},
 			handler.EnqueueRequestsFromMapFunc(r.enqueueInstancesFromClusterEngineClass),
 			// Same reasoning as the namespaced class watch: an engine bound
-			// to the shared SKU catalog takes its image from the cluster
+			// to the shared cluster class takes its image from the cluster
 			// class, and a catalog bump changes no engine generation.
 			builder.WithPredicates(predicate.GenerationChangedPredicate{}),
 		).

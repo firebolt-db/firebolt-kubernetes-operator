@@ -272,7 +272,7 @@ func (v *FireboltEngineCustomValidator) validateTemplate(eng *FireboltEngine) fi
 // namespaced-first: FireboltEngineClass in the engine's namespace if
 // present, otherwise ClusterFireboltEngineClass of the same name. A
 // cluster hit is returned as a FireboltEngineClass carrying only the
-// SKU template so validateResources can keep its existing shape. It
+// cluster class template so validateResources can keep its existing shape. It
 // returns a non-nil ErrorList on failure (NotFound when both scopes
 // are empty; InternalError for transient API problems). A nil ref is
 // allowed and returns (nil, nil) — the engine falls back to operator

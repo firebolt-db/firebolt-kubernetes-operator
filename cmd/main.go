@@ -477,12 +477,12 @@ func parseNamespaces(s string) []string {
 // every reconcile behind not-found errors.
 //
 // ClusterFireboltEngineClass is deliberately not in ByObject either.
-// The cluster-scoped SKU catalog is not an adoptable CR: no controller
+// The cluster-scoped provisioning configuration is not an adoptable CR: no controller
 // reconciles it, and one object is meant to serve every install in the
 // cluster, which it cannot do if each install demands its own label on
 // it. Filtering it would also split admission from reconcile — the
 // FireboltEngine validator resolves the class through mgr.GetAPIReader
-// (live, unfiltered), so an engine naming an unlabeled shared SKU would
+// (live, unfiltered), so an engine naming an unlabeled shared cluster class would
 // be admitted and then never render, the reconciler's cached Get
 // returning NotFound forever. Leaving the type out keeps both paths
 // reading the same catalog.
