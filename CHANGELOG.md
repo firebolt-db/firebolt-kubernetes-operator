@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.15](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-v0.17.14...firebolt-operator-v0.17.15) (2026-12-04)
+
+
+### Dependencies
+
+* **deps:** bump engine/metadata to 5.0.0-pre.0.20261129211559.4302a8d2391f ([38b44dc](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/38b44dc31a239697ba5bbfca1e15cb477434563e))
+
 ## [0.17.14](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-v0.17.13...firebolt-operator-v0.17.14) (2026-11-23)
 
 
