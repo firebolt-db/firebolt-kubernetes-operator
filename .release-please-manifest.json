@@ -1,5 +1,5 @@
 {
-  ".": "0.17.14",
+  ".": "0.17.15",
   "helm/firebolt-operator": "0.14.7",
   "helm/firebolt-operator-crds": "0.9.5"
 }
