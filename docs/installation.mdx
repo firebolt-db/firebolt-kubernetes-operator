@@ -12,7 +12,7 @@ This page explains how to install the Firebolt Operator in a Kubernetes cluster.
 - Helm installed on the machine or automation that deploys the Firebolt Operator.
 - Access to the OCI Helm chart registry that hosts the Firebolt Operator charts.
 - Engine nodes that run Linux kernel 6.1 or later. See [Kernel requirement](#kernel-requirement).
-- Engine nodes that provide a locked-memory (`memlock`) limit of at least 8 GiB. See [Engine node requirements](#engine-node-requirements).
+- Engine nodes that provide a locked-memory (`memlock`) limit of `infinity`, or at least 480 MiB per engine on the node. See [Engine node requirements](#engine-node-requirements).
 
 ## Kernel requirement
 
@@ -28,7 +28,7 @@ Any version 6.1 or later is enough. If a node runs an older kernel, move your en
 
 ## Engine node requirements
 
-When an engine starts, it locks memory for `io_uring`, so it needs a `memlock` limit of at least **8 GiB**. Each engine pod takes that limit from `containerd`, the container runtime on its node. If the limit is too low, the engine crashes at startup with this error:
+When an engine starts, it pins about **480 MiB** of memory for `io_uring` at default settings: two buffer pools of 4096 buffers of 61,440 bytes each, one for sending and one for receiving shuffle data. The kernel counts this memory against the `memlock` limit, so the limit must be at least 480 MiB (503316480 bytes) per engine. The limit is accounted per user, not per pod: engines that run as the same user on a node share one budget, so a node that hosts N engines needs at least N × 480 MiB. The amount grows if you increase the shuffle transport buffer settings. The kernel also releases a stopped engine's pinned memory asynchronously, so leave some headroom if engines restart frequently. We recommend `infinity`, which removes the need to size the limit. Each engine pod takes that limit from `containerd`, the container runtime on its node. If the limit is too low, the engine crashes at startup with this error:
 
 ```text
 io_uring_register_buffers failed: Cannot allocate memory
@@ -40,7 +40,7 @@ The Firebolt Operator cannot raise this limit for you, so every engine node must
 systemctl show containerd --property=LimitMEMLOCK
 ```
 
-This prints either `infinity` or a value in bytes. Anything that is `infinity` or at least 8 GiB (8589934592 bytes) is enough, and that node needs no further change. Some node images already provide a high enough limit, while others default to around 8 MiB, which is far too low.
+This prints either `infinity` or a value in bytes. `infinity` is enough. A value in bytes is enough if it is at least 503316480 (480 MiB) multiplied by the number of engines on the node. In either case, that node needs no further change. Some node images already provide a high enough limit, while others default to around 8 MiB, which is far too low.
 
 If the limit is too low, raise `memlock` on the container runtime (`containerd`) with a systemd drop-in:
 
@@ -50,7 +50,7 @@ If the limit is too low, raise `memlock` on the container runtime (`containerd`)
 LimitMEMLOCK=infinity
 ```
 
-`infinity` is simplest. A bounded value such as `LimitMEMLOCK=8G` also works, as long as it is at least 8 GiB. Reload systemd, restart `containerd`, and confirm the limit:
+`infinity` is simplest and what we recommend. A bounded value also works if it covers the requirement above. For example, `LimitMEMLOCK=2G` fits four engines at default settings. Reload systemd, restart `containerd`, and confirm the limit:
 
 ```bash
 systemctl daemon-reload
