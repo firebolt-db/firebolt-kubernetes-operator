@@ -2,6 +2,18 @@
 
 appVersion: v0.1.1
 
+## [0.14.8](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-chart-0.14.7...firebolt-operator-chart-0.14.8) (2026-12-14)
+
+
+### Bug Fixes
+
+* **controller:** only protect metadata_endpoint under instance.multi_engine (FB-6285) ([ca03b0c](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/ca03b0c68b7662c24eb7910686ffe6cf3703c853))
+
+
+### Dependencies
+
+* **deps:** set chart appVersion to v0.17.15 ([0052a8d](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/0052a8dae150fe193fa7873de860ff43b3e971a1))
+
 ## [0.14.7](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-chart-0.14.6...firebolt-operator-chart-0.14.7) (2026-12-02)
 
 
