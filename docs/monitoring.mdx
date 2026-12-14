@@ -10,11 +10,13 @@ This document describes how the Firebolt Operator exposes Prometheus metrics for
 
 | Component | Port | Name | Path | What it exposes |
 |---|---|---|---|---|
-| Engine pods | 9090 | `metrics` | `/metrics` | `firebolt_running_queries`, `firebolt_suspended_queries`, `firebolt_auto_stop_idle_seconds`, and other Engine gauges. The Firebolt Operator reads the first two for drain checks and the idle-duration metric for auto-stop decisions. |
+| Engine pods | 9090 | `metrics` | `/metrics` | `firebolt_running_queries`, `firebolt_suspended_queries`, `firebolt_auto_stop_idle_seconds`, `firebolt_safe_to_stop`, and other Engine gauges. The Firebolt Operator reads the query counts for drain checks and the idle duration for auto-stop decisions. |
 | Gateway pods (Envoy) | 9090 (default) | `metrics` | `/stats/prometheus` | Envoy connection, request, and cluster stats |
 | Firebolt Operator pod | Configurable via `metrics.bindAddress` | `https` or `http` | `/metrics` | controller-runtime reconciliation, workqueue, REST client, and Go runtime metrics |
 
 The gateway metrics port defaults to 9090 and is configurable per FireboltInstance CR via `spec.gateway.metricsPort`. Metadata pods do not currently expose a Prometheus metrics endpoint.
+
+`firebolt_safe_to_stop` is `1` when the Engine node runs no auto-stop-eligible query and no maintenance task, such as auto-vacuum, and `0` otherwise. Maintenance does not reset the idle duration, so `firebolt_auto_stop_idle_seconds` can keep increasing while `firebolt_safe_to_stop` is `0`.
 
 ### Firebolt Operator metrics mode
 
