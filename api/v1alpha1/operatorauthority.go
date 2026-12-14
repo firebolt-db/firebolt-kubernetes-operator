@@ -290,17 +290,17 @@ var operatorOwnedMetadataSecretVolumeNames = []string{
 }
 
 // EngineConfigOwnedSection enumerates one operator-owned section of the
-// rendered engine config.yaml. Section is the top-level key (empty string
-// for the document root). Keys lists the immediate child keys under Section
-// that the operator manages exclusively.
+// rendered engine config.yaml. Section is a dot-separated path to a section
+// (empty string for the document root). Keys lists the immediate child keys
+// under Section that the operator manages exclusively.
 //
-// When Section is non-empty and the user-supplied value at that section is
-// not a JSON object, the entire section is dropped from user input: a deep
-// merge would otherwise replace the operator-built section wholesale with
-// the user's scalar, losing every authoritative key.
+// When Section is non-empty and the user-supplied value at that section (or
+// at any of its ancestors) is not a JSON object, it is dropped from user
+// input: a deep merge would otherwise replace the operator-built section
+// wholesale with the user's scalar, losing every authoritative key.
 type EngineConfigOwnedSection struct {
-	// Section is the top-level key in the rendered config document, or "" for
-	// the document root.
+	// Section is the dot-separated path of the section in the rendered config
+	// document, or "" for the document root.
 	Section string
 
 	// Keys are the immediate children of Section managed exclusively by the
@@ -319,7 +319,8 @@ type EngineConfigOwnedSection struct {
 // chase the protected set in their CRs to keep them applying cleanly.
 var OperatorOwnedEngineConfigPaths = []EngineConfigOwnedSection{
 	{Section: "", Keys: []string{"schema_version", "endpoints"}},
-	{Section: "instance", Keys: []string{"id", "type", "multi_engine", "auth"}},
+	{Section: "instance", Keys: []string{"id", "type", "auth"}},
+	{Section: "instance.multi_engine", Keys: []string{"metadata_endpoint"}},
 	{Section: "engine", Keys: []string{"id", "nodes", "termination_grace_period"}},
 }
 

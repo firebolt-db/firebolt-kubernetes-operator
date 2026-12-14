@@ -3051,11 +3051,13 @@ func TestBuildConfigMap_UserOverridesNonAuthoritativeFields(t *testing.T) {
 	// Sibling keys inside `engine` and `instance` (outside the operator-
 	// owned paths) must round-trip while the operator-set siblings remain
 	// intact. This covers the partial-extension case the full-section-
-	// override and root-sibling tests miss. The `instance.multi_engine`
-	// subtree is entirely operator-owned and tested separately.
+	// override and root-sibling tests miss.
 	custom := `{
 		"engine": {"extra_setting": 7},
-		"instance": {"display_name": "prod"}
+		"instance": {
+			"display_name": "prod",
+			"multi_engine": {"metadata_rpc_timeout_seconds": 300}
+		}
 	}`
 	root := renderConfig(t, custom)
 
@@ -3077,6 +3079,9 @@ func TestBuildConfigMap_UserOverridesNonAuthoritativeFields(t *testing.T) {
 	multi := nestedMap(t, instance, "multi_engine")
 	if multi["metadata_endpoint"] != testMetadataEndpoint {
 		t.Errorf("instance.multi_engine.metadata_endpoint was clobbered: %v", multi["metadata_endpoint"])
+	}
+	if multi["metadata_rpc_timeout_seconds"] != float64(300) {
+		t.Errorf("instance.multi_engine.metadata_rpc_timeout_seconds = %v, want 300", multi["metadata_rpc_timeout_seconds"])
 	}
 }
 
@@ -3144,6 +3149,8 @@ func TestBuildConfigMap_NonMapSectionsDropped(t *testing.T) {
 		`{"instance": ["evil"]}`,
 		`{"engine": null}`,
 		`{"engine": "evil"}`,
+		`{"instance": {"multi_engine": "evil"}}`,
+		`{"instance": {"multi_engine": null}}`,
 	}
 	for _, custom := range cases {
 		t.Run(custom, func(t *testing.T) {
@@ -3151,6 +3158,10 @@ func TestBuildConfigMap_NonMapSectionsDropped(t *testing.T) {
 			instance := nestedMap(t, root, "instance")
 			if instance["id"] != testInstanceID {
 				t.Errorf("operator-authoritative instance.id lost: got %v", instance["id"])
+			}
+			multi := nestedMap(t, instance, "multi_engine")
+			if multi["metadata_endpoint"] != testMetadataEndpoint {
+				t.Errorf("operator-authoritative instance.multi_engine.metadata_endpoint lost: got %v", multi["metadata_endpoint"])
 			}
 			engine := nestedMap(t, root, "engine")
 			if engine["id"] != testEngineName {
