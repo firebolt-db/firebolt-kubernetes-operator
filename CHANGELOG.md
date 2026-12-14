@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.17.15](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-v0.17.14...firebolt-operator-v0.17.15) (2026-12-14)
+
+
+### Bug Fixes
+
+* **controller:** only protect metadata_endpoint under instance.multi_engine (FB-6285) ([ca03b0c](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/ca03b0c68b7662c24eb7910686ffe6cf3703c853))
+
+
+### Dependencies
+
+* **deps:** bump engine/metadata to 5.0.0-pre.0.20261129211559.4302a8d2391f ([38b44dc](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/38b44dc31a239697ba5bbfca1e15cb477434563e))
+* **deps:** bump engine/metadata to 5.0.0-pre.0.20261212112013.0e238db8f559 ([32052c9](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/32052c9178a018d4483c29f4269bdad07b9ac23e))
+
 ## [0.17.14](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-v0.17.13...firebolt-operator-v0.17.14) (2026-11-23)
 
 
