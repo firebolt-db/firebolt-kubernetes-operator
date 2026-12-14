@@ -2792,11 +2792,12 @@ func deepMergeJSON(dst, src map[string]interface{}) {
 // same spec portable across operator versions even if the protected set
 // changes.
 //
-// When a top-level section (e.g. `instance`, `engine`) is not a JSON object
-// the whole key is dropped: deepMergeJSON would otherwise replace the
-// operator-built section wholesale with the user's scalar, losing every
-// authoritative key. A section whose only keys were operator-owned is also
-// dropped once those keys are removed, so a config that names nothing but
+// When an owned section (e.g. `instance`, `instance.multi_engine`) or one of
+// its ancestors is not a JSON object the whole key is dropped: deepMergeJSON
+// would otherwise replace the operator-built section wholesale with the
+// user's scalar, losing every authoritative key. A section whose only keys
+// were operator-owned is also dropped once those keys are removed, along
+// with any ancestors left empty, so a config that names nothing but
 // protected paths reduces to the empty map — it contributes nothing to the
 // merge and leaves no trace in the customEngineConfig hash (no spurious
 // generation).
@@ -2813,18 +2814,36 @@ func stripProtectedEngineConfigPaths(m map[string]interface{}) {
 			}
 			continue
 		}
-		sub, ok := m[owned.Section].(map[string]interface{})
-		if !ok {
-			delete(m, owned.Section)
-			continue
-		}
-		for _, k := range owned.Keys {
+		stripOwnedSection(m, strings.Split(owned.Section, "."), owned.Keys)
+	}
+}
+
+// stripOwnedSection deletes keys from the section at path below parent and
+// reports whether parent ended up empty, so callers can prune it.
+func stripOwnedSection(parent map[string]interface{}, path, keys []string) bool {
+	head := path[0]
+	raw, present := parent[head]
+	if !present {
+		return len(parent) == 0
+	}
+	sub, ok := raw.(map[string]interface{})
+	if !ok {
+		delete(parent, head)
+		return len(parent) == 0
+	}
+	if len(path) == 1 {
+		for _, k := range keys {
 			delete(sub, k)
 		}
 		if len(sub) == 0 {
-			delete(m, owned.Section)
+			delete(parent, head)
 		}
+		return len(parent) == 0
 	}
+	if stripOwnedSection(sub, path[1:], keys) {
+		delete(parent, head)
+	}
+	return len(parent) == 0
 }
 
 // customEngineConfigHash returns a stable hash of the effective user

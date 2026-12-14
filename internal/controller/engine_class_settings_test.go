@@ -313,6 +313,12 @@ func TestCustomEngineConfigHash_ReflectsClassLayer(t *testing.T) {
 	if customEngineConfigHash(bare, classOwnedOnly) != "" {
 		t.Error("config containing only operator-owned paths must hash to empty")
 	}
+	nestedOwnedOnly := classInfoWith(func(s *computev1alpha1.FireboltEngineClassSpec) {
+		s.CustomEngineConfig = jsonRaw(`{"instance":{"id":"x","multi_engine":{"metadata_endpoint":"y"}}}`)
+	})
+	if customEngineConfigHash(bare, nestedOwnedOnly) != "" {
+		t.Error("config containing only nested operator-owned paths must hash to empty")
+	}
 
 	// Equal merged result hashes identically regardless of which layer
 	// supplied it (the rendered config is the same).

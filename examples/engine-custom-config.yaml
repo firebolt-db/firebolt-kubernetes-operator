@@ -8,7 +8,7 @@
 #   - schema_version
 #   - instance.id
 #   - instance.type
-#   - instance.multi_engine (entire subtree, including metadata_endpoint)
+#   - instance.multi_engine.metadata_endpoint
 #   - engine.id
 #   - engine.nodes
 #   - engine.termination_grace_period
