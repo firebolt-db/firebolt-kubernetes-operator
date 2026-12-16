@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/yaml"
 
 	computev1alpha1 "github.com/firebolt-db/firebolt-kubernetes-operator/api/v1alpha1"
@@ -221,6 +222,9 @@ func TestEnsureMetadataResourcesReplacesLegacyDeployment(t *testing.T) {
 		Name:      instance.Name + SuffixMetadataService,
 		Namespace: instance.Namespace,
 	}}
+	if err := controllerutil.SetControllerReference(instance, legacy, scheme); err != nil {
+		t.Fatal(err)
+	}
 	client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(instance, legacy).Build()
 	reconciler := &FireboltInstanceReconciler{Client: client, Scheme: scheme}
 
@@ -257,6 +261,46 @@ func TestEnsureMetadataResourcesReplacesLegacyDeployment(t *testing.T) {
 	}, &appsv1.Deployment{})
 	if !apierrors.IsNotFound(err) {
 		t.Fatalf("legacy metadata Deployment reappeared, get error = %v", err)
+	}
+}
+
+// A same-named Deployment without this instance's owner reference or labels
+// is not the operator's object and must survive the migration untouched.
+func TestEnsureMetadataResourcesKeepsUnownedSameNamedDeployment(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := computev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	instance := mkMetadataInstance()
+	instance.UID = types.UID("instance-uid")
+	foreign := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{
+		Name:      instance.Name + SuffixMetadataService,
+		Namespace: instance.Namespace,
+		Labels:    map[string]string{"app": "not-firebolt"},
+	}}
+	client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(instance, foreign).Build()
+	reconciler := &FireboltInstanceReconciler{Client: client, Scheme: scheme}
+
+	if err := reconciler.ensureMetadataResources(context.Background(), instance); err != nil {
+		t.Fatalf("ensureMetadataResources: %v", err)
+	}
+
+	err := client.Get(context.Background(), types.NamespacedName{
+		Namespace: instance.Namespace,
+		Name:      instance.Name + SuffixMetadataService,
+	}, &appsv1.Deployment{})
+	if err != nil {
+		t.Fatalf("unowned metadata Deployment was deleted: %v", err)
+	}
+	applied := &appsv1.StatefulSet{}
+	if err := client.Get(context.Background(), types.NamespacedName{
+		Namespace: instance.Namespace,
+		Name:      instance.Name + SuffixMetadataService,
+	}, applied); err != nil {
+		t.Fatalf("get applied metadata StatefulSet: %v", err)
 	}
 }
 

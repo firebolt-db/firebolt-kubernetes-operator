@@ -222,16 +222,24 @@ func (r *FireboltInstanceReconciler) ensureMetadataConfigMap(ctx context.Context
 // deleteLegacyMetadataDeployment removes the Deployment that previous
 // operator versions rendered for the metadata service, if one is still
 // present. It is a no-op once the StatefulSet has taken over the workload.
+// Only a Deployment this operator rendered for this instance is removed:
+// the lookup is by name, so a same-named Deployment without the instance's
+// controller owner reference or labels is left untouched.
 func (r *FireboltInstanceReconciler) deleteLegacyMetadataDeployment(ctx context.Context, instance *computev1alpha1.FireboltInstance) error {
 	name := instance.Name + SuffixMetadataService
 	log := logf.FromContext(ctx).WithValues("instance", instance.Name)
-	err := r.Delete(ctx, &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: instance.Namespace},
-	})
-	if apierrors.IsNotFound(err) {
+	legacy := &appsv1.Deployment{}
+	if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: instance.Namespace}, legacy); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if !metav1.IsControlledBy(legacy, instance) && legacy.Labels[LabelInstance] != instance.Name {
+		log.Info("Skipping a same-named metadata Deployment that is not owned by this instance", "name", name)
 		return nil
 	}
-	if err != nil {
+	if err := r.Delete(ctx, legacy); err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}
 	log.Info("Deleted legacy metadata Deployment", "name", name)
@@ -252,7 +260,7 @@ func (r *FireboltInstanceReconciler) deleteLegacyMetadataDeployment(ctx context.
 // genuine multi-replica HA story (quorum, leader election); revisit then.
 func (r *FireboltInstanceReconciler) ensureMetadataStatefulSet(ctx context.Context, instance *computev1alpha1.FireboltInstance, configYAML string) error {
 	desired := buildMetadataStatefulSet(instance, configYAML)
-	desired.TypeMeta = metav1.TypeMeta{APIVersion: "apps/v1", Kind: "StatefulSet"}
+	desired.TypeMeta = metav1.TypeMeta{APIVersion: "apps/v1", Kind: KindStatefulSet}
 
 	configHash, err := r.metadataConfigHash(ctx, instance, configYAML)
 	if err != nil {
