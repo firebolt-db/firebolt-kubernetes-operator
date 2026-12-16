@@ -285,7 +285,7 @@ func (r *FireboltInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		}
 	} else {
 		// External Postgres: make sure the user-referenced credentials
-		// Secret actually exists before we roll a Deployment that mounts
+		// Secret actually exists before we roll a workload that mounts
 		// it. Without this pre-flight the metadata pod gets scheduled,
 		// kubelet fails to mount a missing Secret, and the pod sits in
 		// ContainerCreating with the root cause visible only in the pod
@@ -316,7 +316,7 @@ func (r *FireboltInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		instance.Status.MetadataEndpoint = ""
 		setInstanceCondition(instance,
 			computev1alpha1.InstanceConditionMetadataReady, metav1.ConditionFalse,
-			"Provisioning", "metadata Deployment has no ready replicas yet")
+			"Provisioning", "metadata StatefulSet has no ready replicas yet")
 		return r.writeStatusAndPoll(ctx, instance, 5*time.Second)
 	}
 
@@ -324,7 +324,7 @@ func (r *FireboltInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	instance.Status.MetadataEndpoint = metadataServiceEndpoint(instance.Name, instance.Namespace)
 	setInstanceCondition(instance,
 		computev1alpha1.InstanceConditionMetadataReady, metav1.ConditionTrue,
-		"Ready", "metadata Deployment has at least one ready replica")
+		"Ready", "metadata StatefulSet has at least one ready replica")
 
 	// Step 4: Ensure gateway (native Go resources)
 	if err := r.ensureGatewayResources(ctx, instance); err != nil {
@@ -578,9 +578,9 @@ func validateInstanceTemplates(inst *computev1alpha1.FireboltInstance) (gateway,
 // operator's own Secrets: a volume whose source reaches one, or a container that
 // reads one into its environment.
 //
-// Unlike the engine, both routes block here. The gateway and metadata pods are
-// Deployments the operator rolls directly, so there is no generation to be frozen
-// on by declining to render.
+// Unlike the engine, both routes block here. The gateway and metadata pods
+// are workloads the operator rolls directly, so there is no generation to
+// be frozen on by declining to render.
 func validateTemplateSecretRefs(
 	tpl *corev1.PodTemplateSpec, base *field.Path, isProtected func(string) bool, component string,
 ) field.ErrorList {
@@ -663,7 +663,7 @@ func isGeneratedEngineTLSSecretName(name string) bool {
 }
 
 // checkExternalPostgresSecret validates the external PostgreSQL block and
-// preflights every Secret input before rendering the metadata Deployment. The
+// preflights every Secret input before rendering the metadata workload. The
 // credential Secret is checked for existence; the optional TLS CA Secret must
 // also contain the selected non-empty key.
 func (r *FireboltInstanceReconciler) checkExternalPostgresSecret(ctx context.Context, instance *computev1alpha1.FireboltInstance) error {
@@ -891,14 +891,14 @@ func (r *FireboltInstanceReconciler) computePhase(instance *computev1alpha1.Fire
 
 func (r *FireboltInstanceReconciler) isMetadataServiceReady(ctx context.Context, instance *computev1alpha1.FireboltInstance) (bool, error) {
 	name := instance.Name + SuffixMetadataService
-	var dep appsv1.Deployment
-	if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: instance.Namespace}, &dep); err != nil {
+	var sts appsv1.StatefulSet
+	if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: instance.Namespace}, &sts); err != nil {
 		if errors.IsNotFound(err) {
 			return false, nil
 		}
 		return false, err
 	}
-	return dep.Status.ReadyReplicas > 0, nil
+	return sts.Status.ReadyReplicas > 0, nil
 }
 
 func metadataServiceEndpoint(instanceName, namespace string) string {

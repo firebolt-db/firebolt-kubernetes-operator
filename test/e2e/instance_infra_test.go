@@ -80,13 +80,13 @@ var _ = Describe("FireboltInstance Infrastructure", func() {
 			_, err = k8sClient.CoreV1().Secrets(testNamespace).Get(ctx, instanceName+controller.SuffixMetadataPostgresCreds, metav1.GetOptions{})
 			Expect(err).NotTo(HaveOccurred())
 
-			By("Verifying Metadata Deployment")
+			By("Verifying Metadata StatefulSet")
 			mdName := instanceName + controller.SuffixMetadataService
-			mdDep, err := k8sClient.AppsV1().Deployments(testNamespace).Get(ctx, mdName, metav1.GetOptions{})
+			mdSts, err := k8sClient.AppsV1().StatefulSets(testNamespace).Get(ctx, mdName, metav1.GetOptions{})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(mdDep.Status.ReadyReplicas).To(Equal(int32(1)))
-			Expect(mdDep.Labels[controller.LabelInstance]).To(Equal(instanceName))
-			Expect(mdDep.Labels[controller.LabelComponent]).To(Equal("metadata"))
+			Expect(mdSts.Status.ReadyReplicas).To(Equal(int32(1)))
+			Expect(mdSts.Labels[controller.LabelInstance]).To(Equal(instanceName))
+			Expect(mdSts.Labels[controller.LabelComponent]).To(Equal("metadata"))
 
 			By("Verifying Metadata ConfigMap")
 			_, err = k8sClient.CoreV1().ConfigMaps(testNamespace).Get(ctx, mdName+"-config", metav1.GetOptions{})
@@ -239,13 +239,13 @@ var _ = Describe("FireboltInstance Infrastructure", func() {
 			By("Waiting for a replacement metadata pod to become ready")
 			Expect(WaitForReplacementPodReady(ctx, selector, victim.UID, clusterReadyTimeout)).To(Succeed())
 
-			By("Waiting for Deployment to recover the pod")
+			By("Waiting for StatefulSet to recover the pod")
 			Eventually(func() bool {
-				dep, err := k8sClient.AppsV1().Deployments(testNamespace).Get(ctx, mdName, metav1.GetOptions{})
+				ss, err := k8sClient.AppsV1().StatefulSets(testNamespace).Get(ctx, mdName, metav1.GetOptions{})
 				if err != nil {
 					return false
 				}
-				return dep.Status.ReadyReplicas == 1
+				return ss.Status.ReadyReplicas == 1
 			}, clusterReadyTimeout, pollInterval).Should(BeTrue())
 
 			By("Waiting for instance to return to Ready")

@@ -24,6 +24,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -156,7 +157,7 @@ func TestMetadataConfigHashExternalPostgresWithoutTLSIncludesCredentialsSecretVe
 	}
 }
 
-func TestEnsureMetadataDeploymentAppliesComputedConfigHash(t *testing.T) {
+func TestEnsureMetadataStatefulSetAppliesComputedConfigHash(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
 		t.Fatal(err)
@@ -185,21 +186,105 @@ func TestEnsureMetadataDeploymentAppliesComputedConfigHash(t *testing.T) {
 		t.Fatalf("metadataConfigHash: %v", err)
 	}
 
-	if err := reconciler.ensureMetadataDeployment(context.Background(), instance, configYAML); err != nil {
-		t.Fatalf("ensureMetadataDeployment: %v", err)
+	if err := reconciler.ensureMetadataStatefulSet(context.Background(), instance, configYAML); err != nil {
+		t.Fatalf("ensureMetadataStatefulSet: %v", err)
 	}
-	applied := &appsv1.Deployment{}
+	applied := &appsv1.StatefulSet{}
 	if err := client.Get(context.Background(), types.NamespacedName{
 		Namespace: instance.Namespace,
 		Name:      instance.Name + SuffixMetadataService,
 	}, applied); err != nil {
-		t.Fatalf("get applied metadata Deployment: %v", err)
+		t.Fatalf("get applied metadata StatefulSet: %v", err)
 	}
 	if got := applied.Spec.Template.Annotations[AnnotationConfigHash]; got != want {
 		t.Fatalf("applied metadata config hash = %q, want %q", got, want)
 	}
 	if got := len(applied.Spec.Template.Annotations); got != 1 {
-		t.Fatalf("applied metadata Deployment has %d annotations, want one aggregate hash", got)
+		t.Fatalf("applied metadata StatefulSet has %d annotations, want one aggregate hash", got)
+	}
+}
+
+// A cluster upgraded from an operator version that rendered the metadata
+// service as a Deployment must converge to the StatefulSet and drop the
+// legacy object in the same pass.
+func TestEnsureMetadataResourcesReplacesLegacyDeployment(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := computev1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	instance := mkMetadataInstance()
+	instance.UID = types.UID("instance-uid")
+	legacy := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{
+		Name:      instance.Name + SuffixMetadataService,
+		Namespace: instance.Namespace,
+	}}
+	client := fake.NewClientBuilder().WithScheme(scheme).WithObjects(instance, legacy).Build()
+	reconciler := &FireboltInstanceReconciler{Client: client, Scheme: scheme}
+
+	if err := reconciler.ensureMetadataResources(context.Background(), instance); err != nil {
+		t.Fatalf("ensureMetadataResources: %v", err)
+	}
+
+	err := client.Get(context.Background(), types.NamespacedName{
+		Namespace: instance.Namespace,
+		Name:      instance.Name + SuffixMetadataService,
+	}, &appsv1.Deployment{})
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("legacy metadata Deployment still present, get error = %v", err)
+	}
+	applied := &appsv1.StatefulSet{}
+	if err := client.Get(context.Background(), types.NamespacedName{
+		Namespace: instance.Namespace,
+		Name:      instance.Name + SuffixMetadataService,
+	}, applied); err != nil {
+		t.Fatalf("get applied metadata StatefulSet: %v", err)
+	}
+	if got, want := applied.Spec.ServiceName, instance.Name+SuffixMetadataService; got != want {
+		t.Fatalf("metadata StatefulSet serviceName = %q, want the metadata Service name %q", got, want)
+	}
+
+	// A second pass with the legacy object gone must not fail and must not
+	// recreate the Deployment.
+	if err := reconciler.ensureMetadataResources(context.Background(), instance); err != nil {
+		t.Fatalf("second ensureMetadataResources: %v", err)
+	}
+	err = client.Get(context.Background(), types.NamespacedName{
+		Namespace: instance.Namespace,
+		Name:      instance.Name + SuffixMetadataService,
+	}, &appsv1.Deployment{})
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("legacy metadata Deployment reappeared, get error = %v", err)
+	}
+}
+
+func TestBuildMetadataStatefulSetShape(t *testing.T) {
+	instance := mkMetadataInstance()
+	sts := buildMetadataStatefulSet(instance, buildMetadataConfigYAML(instance))
+	name := instance.Name + SuffixMetadataService
+
+	if got := sts.Name; got != name {
+		t.Fatalf("name = %q, want %q", got, name)
+	}
+	if got := sts.Spec.ServiceName; got != name {
+		t.Fatalf("serviceName = %q, want %q", got, name)
+	}
+	if got := *sts.Spec.Replicas; got != 1 {
+		t.Fatalf("replicas = %d, want the pinned default 1", got)
+	}
+	if got := len(sts.Spec.VolumeClaimTemplates); got != 0 {
+		t.Fatalf("volumeClaimTemplates has %d entries, want none: the service keeps no local state", got)
+	}
+	if got := sts.Spec.UpdateStrategy.Type; got != appsv1.RollingUpdateStatefulSetStrategyType {
+		t.Fatalf("updateStrategy.type = %q, want %q", got, appsv1.RollingUpdateStatefulSetStrategyType)
+	}
+	if got := sts.Spec.Selector.MatchLabels[LabelComponent]; got != "metadata" {
+		t.Fatalf("selector component label = %q, want metadata", got)
+	}
+	if got := sts.Spec.Template.Spec.Containers[0].Name; got != computev1alpha1.MetadataContainerName {
+		t.Fatalf("container name = %q, want %q", got, computev1alpha1.MetadataContainerName)
 	}
 }
 
@@ -615,8 +700,8 @@ func TestMetadataNGPreservesUserImageAndRollsConfig(t *testing.T) {
 
 	legacyConfig := buildMetadataConfigYAML(legacy)
 	ngConfig := buildMetadataConfigYAML(ng)
-	legacyDep := buildMetadataDeployment(legacy, legacyConfig)
-	ngDep := buildMetadataDeployment(ng, ngConfig)
+	legacyDep := buildMetadataStatefulSet(legacy, legacyConfig)
+	ngDep := buildMetadataStatefulSet(ng, ngConfig)
 
 	if got, want := legacyDep.Spec.Template.Spec.Containers[0].Image, "registry.example/metadata:user-selected"; got != want {
 		t.Errorf("legacy image = %q, want %q", got, want)
@@ -630,7 +715,7 @@ func TestMetadataNGPreservesUserImageAndRollsConfig(t *testing.T) {
 	legacyHash := legacyDep.Spec.Template.Annotations[AnnotationConfigHash]
 	ngHash := ngDep.Spec.Template.Annotations[AnnotationConfigHash]
 	if legacyHash == ngHash {
-		t.Fatalf("config hashes must differ so toggling metadataNG rolls the Deployment: %q", legacyHash)
+		t.Fatalf("config hashes must differ so toggling metadataNG rolls the workload: %q", legacyHash)
 	}
 	if got := *legacyDep.Spec.Template.Spec.Containers[0].SecurityContext.RunAsUser; got != MetadataUID {
 		t.Errorf("legacy RunAsUser = %d, want %d", got, MetadataUID)
@@ -657,8 +742,8 @@ func TestMetadataNGDefaultsImagePullPolicyAlways(t *testing.T) {
 	ng := legacy.DeepCopy()
 	ng.Spec.MetadataNG = true
 
-	legacyDep := buildMetadataDeployment(legacy, buildMetadataConfigYAML(legacy))
-	ngDep := buildMetadataDeployment(ng, buildMetadataConfigYAML(ng))
+	legacyDep := buildMetadataStatefulSet(legacy, buildMetadataConfigYAML(legacy))
+	ngDep := buildMetadataStatefulSet(ng, buildMetadataConfigYAML(ng))
 
 	if got := legacyDep.Spec.Template.Spec.Containers[0].ImagePullPolicy; got != corev1.PullIfNotPresent {
 		t.Errorf("legacy imagePullPolicy = %q, want %q for a non-dev tag", got, corev1.PullIfNotPresent)
@@ -678,7 +763,7 @@ func TestMetadataNGHonorsExplicitImagePullPolicy(t *testing.T) {
 			ImagePullPolicy: corev1.PullIfNotPresent,
 		}},
 	}}
-	dep := buildMetadataDeployment(inst, buildMetadataConfigYAML(inst))
+	dep := buildMetadataStatefulSet(inst, buildMetadataConfigYAML(inst))
 	if got := dep.Spec.Template.Spec.Containers[0].ImagePullPolicy; got != corev1.PullIfNotPresent {
 		t.Errorf("imagePullPolicy = %q, want the user-set %q", got, corev1.PullIfNotPresent)
 	}
@@ -699,7 +784,7 @@ func mkMetadataInstance() *computev1alpha1.FireboltInstance {
 	}
 }
 
-func TestBuildMetadataDeploymentPostgresTLSIsOptIn(t *testing.T) {
+func TestBuildMetadataStatefulSetPostgresTLSIsOptIn(t *testing.T) {
 	external := mkMetadataInstance()
 	external.Spec.Metadata.Postgres = &computev1alpha1.PostgresSpec{
 		Host:                 "postgres.example.com",
@@ -714,7 +799,7 @@ func TestBuildMetadataDeploymentPostgresTLSIsOptIn(t *testing.T) {
 		{name: "external PostgreSQL without TLS", instance: external},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dep := buildMetadataDeployment(tc.instance, buildMetadataConfigYAML(tc.instance))
+			dep := buildMetadataStatefulSet(tc.instance, buildMetadataConfigYAML(tc.instance))
 			pod := dep.Spec.Template.Spec
 			container := pod.Containers[0]
 
@@ -738,7 +823,7 @@ func TestBuildMetadataDeploymentPostgresTLSIsOptIn(t *testing.T) {
 	}
 }
 
-func TestBuildMetadataDeploymentPostgresTLSUsesSelectedCAKey(t *testing.T) {
+func TestBuildMetadataStatefulSetPostgresTLSUsesSelectedCAKey(t *testing.T) {
 	instance := mkMetadataInstance()
 	instance.Spec.Metadata.Postgres = &computev1alpha1.PostgresSpec{
 		Host:                 "postgres.example.com",
@@ -752,7 +837,7 @@ func TestBuildMetadataDeploymentPostgresTLSUsesSelectedCAKey(t *testing.T) {
 			},
 		},
 	}
-	dep := buildMetadataDeployment(instance, buildMetadataConfigYAML(instance))
+	dep := buildMetadataStatefulSet(instance, buildMetadataConfigYAML(instance))
 	pod := dep.Spec.Template.Spec
 	container := pod.Containers[0]
 
@@ -801,8 +886,8 @@ func TestBuildMetadataDeploymentPostgresTLSUsesSelectedCAKey(t *testing.T) {
 	}
 }
 
-func TestBuildMetadataDeploymentPodSecurityContext(t *testing.T) {
-	dep := buildMetadataDeployment(mkMetadataInstance(), buildMetadataConfigYAML(mkMetadataInstance()))
+func TestBuildMetadataStatefulSetPodSecurityContext(t *testing.T) {
+	dep := buildMetadataStatefulSet(mkMetadataInstance(), buildMetadataConfigYAML(mkMetadataInstance()))
 
 	psc := dep.Spec.Template.Spec.SecurityContext
 	if psc == nil {
@@ -832,8 +917,8 @@ func TestBuildMetadataDeploymentPodSecurityContext(t *testing.T) {
 	}
 }
 
-func TestBuildMetadataDeploymentContainerSecurityContext(t *testing.T) {
-	dep := buildMetadataDeployment(mkMetadataInstance(), buildMetadataConfigYAML(mkMetadataInstance()))
+func TestBuildMetadataStatefulSetContainerSecurityContext(t *testing.T) {
+	dep := buildMetadataStatefulSet(mkMetadataInstance(), buildMetadataConfigYAML(mkMetadataInstance()))
 
 	if got, want := len(dep.Spec.Template.Spec.Containers), 1; got != want {
 		t.Fatalf("containers: got %d, want %d", got, want)
@@ -874,8 +959,8 @@ func TestBuildMetadataDeploymentContainerSecurityContext(t *testing.T) {
 // pensieve binary has not been audited for filesystem writes, so /tmp
 // is backed defensively; without an emptyDir mount there, any runtime
 // write under /tmp would fail on a read-only fs.
-func TestBuildMetadataDeploymentWritableTmpVolume(t *testing.T) {
-	dep := buildMetadataDeployment(mkMetadataInstance(), buildMetadataConfigYAML(mkMetadataInstance()))
+func TestBuildMetadataStatefulSetWritableTmpVolume(t *testing.T) {
+	dep := buildMetadataStatefulSet(mkMetadataInstance(), buildMetadataConfigYAML(mkMetadataInstance()))
 	pod := dep.Spec.Template.Spec
 
 	var tmp *corev1.Volume
@@ -909,8 +994,8 @@ func TestBuildMetadataDeploymentWritableTmpVolume(t *testing.T) {
 // could shadow a real config key (cf. floci's `FLOCI_PORT` collision). The
 // floci incident motivated turning the legacy service-link env block off
 // across every operator-managed PodSpec; this test is the lock-in.
-func TestBuildMetadataDeploymentDisablesServiceLinks(t *testing.T) {
-	dep := buildMetadataDeployment(mkMetadataInstance(), buildMetadataConfigYAML(mkMetadataInstance()))
+func TestBuildMetadataStatefulSetDisablesServiceLinks(t *testing.T) {
+	dep := buildMetadataStatefulSet(mkMetadataInstance(), buildMetadataConfigYAML(mkMetadataInstance()))
 	esl := dep.Spec.Template.Spec.EnableServiceLinks
 	if esl == nil || *esl {
 		t.Errorf("EnableServiceLinks: got %+v, want *false", esl)

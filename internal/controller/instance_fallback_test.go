@@ -203,12 +203,12 @@ func TestInstanceReconcile_PostgresCAMissingSurfacesCondition(t *testing.T) {
 		t.Fatalf("MetadataReady condition = %+v, want False/PostgresSecretPreflightFailed", cond)
 	}
 
-	deployment := &appsv1.Deployment{}
+	sts := &appsv1.StatefulSet{}
 	err = cli.Get(context.Background(), client.ObjectKey{
 		Name:      inst.Name + SuffixMetadataService,
 		Namespace: inst.Namespace,
-	}, deployment)
+	}, sts)
 	if !errors.IsNotFound(err) {
-		t.Fatalf("metadata Deployment Get error = %v, want NotFound", err)
+		t.Fatalf("metadata StatefulSet Get error = %v, want NotFound", err)
 	}
 }

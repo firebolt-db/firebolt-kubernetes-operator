@@ -26,6 +26,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -43,8 +44,9 @@ const (
 	metadataConfigMount        = "/configs"
 )
 
-// ensureMetadataResources creates or updates the ConfigMap, Deployment, and
-// Service for the metadata service.
+// ensureMetadataResources creates or updates the ConfigMap, Service, and
+// StatefulSet for the metadata service, and removes the Deployment that
+// earlier operator versions rendered for it.
 func (r *FireboltInstanceReconciler) ensureMetadataResources(ctx context.Context, instance *computev1alpha1.FireboltInstance) error {
 	log := logf.FromContext(ctx)
 
@@ -54,12 +56,16 @@ func (r *FireboltInstanceReconciler) ensureMetadataResources(ctx context.Context
 		return fmt.Errorf("ensuring metadata configmap: %w", err)
 	}
 
-	if err := r.ensureMetadataDeployment(ctx, instance, configYAML); err != nil {
-		return fmt.Errorf("ensuring metadata deployment: %w", err)
-	}
-
 	if err := r.ensureMetadataService(ctx, instance); err != nil {
 		return fmt.Errorf("ensuring metadata service: %w", err)
+	}
+
+	if err := r.deleteLegacyMetadataDeployment(ctx, instance); err != nil {
+		return fmt.Errorf("removing legacy metadata deployment: %w", err)
+	}
+
+	if err := r.ensureMetadataStatefulSet(ctx, instance, configYAML); err != nil {
+		return fmt.Errorf("ensuring metadata statefulset: %w", err)
 	}
 
 	log.Info("Metadata service resources ensured")
@@ -213,10 +219,29 @@ func (r *FireboltInstanceReconciler) ensureMetadataConfigMap(ctx context.Context
 	return applySSA(ctx, r.Client, desired)
 }
 
-// ensureMetadataDeployment creates or updates the metadata Deployment for a
+// deleteLegacyMetadataDeployment removes the Deployment that previous
+// operator versions rendered for the metadata service, if one is still
+// present. It is a no-op once the StatefulSet has taken over the workload.
+func (r *FireboltInstanceReconciler) deleteLegacyMetadataDeployment(ctx context.Context, instance *computev1alpha1.FireboltInstance) error {
+	name := instance.Name + SuffixMetadataService
+	log := logf.FromContext(ctx).WithValues("instance", instance.Name)
+	err := r.Delete(ctx, &appsv1.Deployment{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: instance.Namespace},
+	})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	log.Info("Deleted legacy metadata Deployment", "name", name)
+	return nil
+}
+
+// ensureMetadataStatefulSet creates or updates the metadata StatefulSet for a
 // FireboltInstance.
 //
-// NOTE: no PodDisruptionBudget is created for this Deployment, on purpose.
+// NOTE: no PodDisruptionBudget is created for this workload, on purpose.
 // Metadata is currently pinned to replicas=1 at the CRD level (CEL rule
 // on MetadataSpec + webhook defense-in-depth). Any PDB we could write in
 // that configuration is either a no-op (maxUnavailable=1) or actively
@@ -225,9 +250,9 @@ func (r *FireboltInstanceReconciler) ensureMetadataConfigMap(ctx context.Context
 // routine node maintenance with no availability gain, because there's no
 // peer to fail over to). The time to add a PDB is when metadata grows a
 // genuine multi-replica HA story (quorum, leader election); revisit then.
-func (r *FireboltInstanceReconciler) ensureMetadataDeployment(ctx context.Context, instance *computev1alpha1.FireboltInstance, configYAML string) error {
-	desired := buildMetadataDeployment(instance, configYAML)
-	desired.TypeMeta = metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"}
+func (r *FireboltInstanceReconciler) ensureMetadataStatefulSet(ctx context.Context, instance *computev1alpha1.FireboltInstance, configYAML string) error {
+	desired := buildMetadataStatefulSet(instance, configYAML)
+	desired.TypeMeta = metav1.TypeMeta{APIVersion: "apps/v1", Kind: "StatefulSet"}
 
 	configHash, err := r.metadataConfigHash(ctx, instance, configYAML)
 	if err != nil {
@@ -240,7 +265,7 @@ func (r *FireboltInstanceReconciler) ensureMetadataDeployment(ctx context.Contex
 	}
 
 	log := logf.FromContext(ctx).WithValues("instance", instance.Name)
-	log.V(1).Info("Applying metadata Deployment",
+	log.V(1).Info("Applying metadata StatefulSet",
 		"name", desired.Name,
 		"replicas", *desired.Spec.Replicas,
 		"image", desired.Spec.Template.Spec.Containers[0].Image)
@@ -309,7 +334,7 @@ func secretResourceVersion(ctx context.Context, cli client.Client, namespace, na
 	return metadata.ResourceVersion, nil
 }
 
-// buildMetadataDeployment returns the desired Deployment object for the
+// buildMetadataStatefulSet returns the desired StatefulSet object for the
 // metadata service. The pod is hardened to the same standard as
 // the internal PostgreSQL and Envoy gateway pods: it runs as the image's
 // generation-specific built-in non-root user, drops all
@@ -319,7 +344,12 @@ func secretResourceVersion(ctx context.Context, cli client.Client, namespace, na
 // is false because pensieve does not call the Kubernetes API; an attacker
 // with code execution inside the container therefore has neither a SA
 // token to reach the API server nor a writable rootfs to stage payloads on.
-func buildMetadataDeployment(instance *computev1alpha1.FireboltInstance, configYAML string) *appsv1.Deployment {
+//
+// The StatefulSet declares no volumeClaimTemplates: the service keeps no
+// local state — its catalog lives in PostgreSQL and transient files stay
+// in the pod-local emptyDir — so pod replacement must not provision or
+// retain storage.
+func buildMetadataStatefulSet(instance *computev1alpha1.FireboltInstance, configYAML string) *appsv1.StatefulSet {
 	name := instance.Name + SuffixMetadataService
 	labels := instanceLabels(instance.Name, "metadata")
 
@@ -330,38 +360,31 @@ func buildMetadataDeployment(instance *computev1alpha1.FireboltInstance, configY
 
 	configHash := contentHash(configYAML)
 
-	// Surge=0 + maxUnavailable=1 means the old pod is terminated before the
-	// new one is created. The metadata service assumes single-writer against
-	// Postgres, so we must never have two metadata pods running concurrently.
-	// This trades a brief metadata-unavailable window during rollouts for
-	// that guarantee.
-	maxSurge := intstr.FromInt32(0)
-	maxUnavailable := intstr.FromInt32(1)
-
 	podTemplate := effectiveMetadataPodTemplate(instance, configHash, labels)
 
-	return &appsv1.Deployment{
+	// RollingUpdate with the default partition (0) replaces pods in place,
+	// one at a time and in ordinal order: a pod is fully terminated before
+	// its replacement is created. With the replica count pinned to 1, every
+	// rollout is a single stop-then-start of the metadata pod.
+	return &appsv1.StatefulSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      name,
 			Namespace: instance.Namespace,
 			Labels:    labels,
 		},
-		Spec: appsv1.DeploymentSpec{
-			Replicas: &replicas,
-			Selector: &metav1.LabelSelector{MatchLabels: labels},
-			Strategy: appsv1.DeploymentStrategy{
-				Type: appsv1.RollingUpdateDeploymentStrategyType,
-				RollingUpdate: &appsv1.RollingUpdateDeployment{
-					MaxUnavailable: &maxUnavailable,
-					MaxSurge:       &maxSurge,
-				},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas:    &replicas,
+			ServiceName: name,
+			Selector:    &metav1.LabelSelector{MatchLabels: labels},
+			UpdateStrategy: appsv1.StatefulSetUpdateStrategy{
+				Type: appsv1.RollingUpdateStatefulSetStrategyType,
 			},
 			Template: podTemplate,
 		},
 	}
 }
 
-// effectiveMetadataPodTemplate produces the metadata Deployment's pod
+// effectiveMetadataPodTemplate produces the metadata StatefulSet's pod
 // template by merging the user-supplied
 // FireboltInstance.spec.metadata.template with operator-rendered
 // fields. Mirrors effectiveGatewayPodTemplate field-for-field; see
@@ -576,7 +599,7 @@ func metadataImagePullPolicy(instance *computev1alpha1.FireboltInstance, primary
 }
 
 // metadataPodSecurityContext composes the pod-level securityContext
-// stamped on the metadata Deployment's pod template. The operator
+// stamped on the metadata StatefulSet's pod template. The operator
 // forces RunAsNonRoot/RunAsUser/RunAsGroup to MetadataUID and pins
 // SeccompProfile to RuntimeDefault; everything else passes through
 // from the user-supplied PodSecurityContext.
