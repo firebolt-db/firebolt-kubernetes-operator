@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.16](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-v0.17.15...firebolt-operator-v0.17.16) (2026-12-17)
+
+
+### Bug Fixes
+
+* **controller:** run the metadata service as a StatefulSet (FB-6328) ([#355](https://github.com/firebolt-db/firebolt-kubernetes-operator/issues/355)) ([afbed7b](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/afbed7bf8908f74f3eab44ec3b071074b79896bf))
+
 ## [0.17.15](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-v0.17.14...firebolt-operator-v0.17.15) (2026-12-14)
 
 
