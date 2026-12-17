@@ -2542,21 +2542,21 @@ func retryOnInstanceConflict(ctx context.Context, name string, mutate func(*comp
 	return fmt.Errorf("too many conflict retries updating instance %s", name)
 }
 
-// WaitForInstanceMetadataImage polls until the metadata deployment uses the expected image tag.
+// WaitForInstanceMetadataImage polls until the metadata StatefulSet uses the expected image tag.
 func WaitForInstanceMetadataImage(ctx context.Context, instanceName, expectedTag string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
-	deployName := instanceName + controller.SuffixMetadataService
+	workloadName := instanceName + controller.SuffixMetadataService
 
 	for time.Now().Before(deadline) {
-		dep, err := k8sClient.AppsV1().Deployments(testNamespace).Get(ctx, deployName, metav1.GetOptions{})
+		ss, err := k8sClient.AppsV1().StatefulSets(testNamespace).Get(ctx, workloadName, metav1.GetOptions{})
 		if err == nil {
 			desired := int32(1)
-			if dep.Spec.Replicas != nil {
-				desired = *dep.Spec.Replicas
+			if ss.Spec.Replicas != nil {
+				desired = *ss.Spec.Replicas
 			}
-			for _, c := range dep.Spec.Template.Spec.Containers {
+			for _, c := range ss.Spec.Template.Spec.Containers {
 				if strings.Contains(c.Image, expectedTag) {
-					if dep.Status.ReadyReplicas == desired && dep.Status.UpdatedReplicas == desired {
+					if ss.Status.ReadyReplicas == desired && ss.Status.UpdatedReplicas == desired {
 						return nil
 					}
 				}
@@ -2564,7 +2564,7 @@ func WaitForInstanceMetadataImage(ctx context.Context, instanceName, expectedTag
 		}
 		time.Sleep(pollInterval)
 	}
-	return fmt.Errorf("timeout waiting for metadata deployment %s to use tag %s", deployName, expectedTag)
+	return fmt.Errorf("timeout waiting for metadata StatefulSet %s to use tag %s", workloadName, expectedTag)
 }
 
 // WaitForGatewayReplicas polls until the gateway deployment has the expected number of ready replicas.

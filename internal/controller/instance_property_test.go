@@ -70,7 +70,7 @@ type instanceSim struct {
 
 // metadataReadyFromComponents reflects how the production code surfaces
 // Postgres failures: a Postgres outage manifests as MetadataReady=False
-// because the metadata Deployment cannot reach Postgres.
+// because the metadata pod cannot reach Postgres.
 func (m *instanceSim) metadataReadyFromComponents() bool {
 	return m.compAvail["postgres"] && m.compAvail["metadata"]
 }

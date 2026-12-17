@@ -94,7 +94,7 @@ const (
 	AnnotationEngineTLSHash = "firebolt.io/engine-tls-hash"
 
 	// AnnotationConfigHash carries a content-hash of the rendered config
-	// for the gateway and metadata Deployments. It is set on the pod
+	// for the gateway and metadata workloads. It is set on the pod
 	// template and serves two purposes: (1) any config change propagates
 	// here and triggers a rollout via the resulting template-spec diff,
 	// (2) deploymentSpecEqual uses it as the single pod-template equality
@@ -123,7 +123,7 @@ const (
 	SuffixHL = "-hl"
 	// SuffixConfig is appended to form ConfigMap names.
 	SuffixConfig = "-config"
-	// SuffixMetadataService is appended to form metadata Deployment/Service names.
+	// SuffixMetadataService is appended to form metadata StatefulSet/Service names.
 	SuffixMetadataService = "-metadata"
 	// SuffixMetadataPG is appended to form the internal PostgreSQL resource names.
 	SuffixMetadataPG = "-metadata-pg"
