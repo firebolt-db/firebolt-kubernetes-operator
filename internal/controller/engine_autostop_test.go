@@ -18,13 +18,19 @@ package controller
 
 import (
 	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	computev1alpha1 "github.com/firebolt-db/firebolt-kubernetes-operator/api/v1alpha1"
@@ -272,6 +278,114 @@ func TestComputeAutoStopDecision_IdleScalesDownToMin(t *testing.T) {
 	}
 	if d.NewLastActivityTime != nil {
 		t.Fatal("scale-down must not refresh LastActivityTime")
+	}
+}
+
+func TestComputeAutoStopDecision_NotSafeToStopBlocksIdleScaleDown(t *testing.T) {
+	t.Parallel()
+
+	spec := &computev1alpha1.FireboltEngineSpec{
+		Replicas: 3,
+		AutoStop: enabledAutoStopSpec(),
+	}
+	last := metav1.NewTime(fixedNow().Add(-1 * time.Hour))
+	status := &computev1alpha1.FireboltEngineStatus{LastActivityTime: &last}
+
+	d := computeAutoStopDecision(spec, spec.AutoStop, status,
+		AutoStopObservation{NotSafeToStop: true}, fixedNow())
+
+	if d.ScaleAction || d.DesiredReplicas != 3 {
+		t.Fatalf("an engine that is not safe to stop must stay up, got DesiredReplicas=%d ScaleAction=%v",
+			d.DesiredReplicas, d.ScaleAction)
+	}
+	if d.Reason != AutoStopReasonNotSafeToStop {
+		t.Fatalf("reason: want %q got %q", AutoStopReasonNotSafeToStop, d.Reason)
+	}
+	if d.NewLastActivityTime != nil {
+		t.Fatal("work that blocks a stop is not activity: LastActivityTime must stay")
+	}
+	if d.RequeueAfter != DefaultAutoStopPollInterval {
+		t.Fatalf("requeue: want %v got %v", DefaultAutoStopPollInterval, d.RequeueAfter)
+	}
+}
+
+// The veto applies wherever idle scale-down would: at any replica count
+// above idleReplicas, and for any idleReplicas.
+func TestComputeAutoStopDecision_NotSafeToStopBlocksEveryIdleScaleDown(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		replicas     int32
+		idleReplicas int32
+	}{
+		{name: "single replica to zero", replicas: 1, idleReplicas: 0},
+		{name: "several replicas to zero", replicas: 3, idleReplicas: 0},
+		{name: "down to a non-zero idle level", replicas: 3, idleReplicas: 1},
+		{name: "one above the idle level", replicas: 2, idleReplicas: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			spec := &computev1alpha1.FireboltEngineSpec{
+				Replicas: tt.replicas,
+				AutoStop: enabledAutoStopSpec(),
+			}
+			spec.AutoStop.IdleReplicas = ptr(tt.idleReplicas)
+			last := metav1.NewTime(fixedNow().Add(-1 * time.Hour))
+			status := &computev1alpha1.FireboltEngineStatus{LastActivityTime: &last}
+
+			blocked := computeAutoStopDecision(spec, spec.AutoStop, status,
+				AutoStopObservation{NotSafeToStop: true}, fixedNow())
+			if blocked.ScaleAction || blocked.DesiredReplicas != tt.replicas ||
+				blocked.Reason != AutoStopReasonNotSafeToStop {
+				t.Fatalf("expected the stop to be blocked: %+v", blocked)
+			}
+
+			safe := computeAutoStopDecision(spec, spec.AutoStop, status,
+				AutoStopObservation{}, fixedNow())
+			if !safe.ScaleAction || safe.DesiredReplicas != tt.idleReplicas ||
+				safe.Reason != AutoStopReasonIdle {
+				t.Fatalf("expected scale-down once safe to stop: %+v", safe)
+			}
+		})
+	}
+}
+
+func TestComputeAutoStopDecision_NotSafeToStopBeforeIdleTimeoutIsActivity(t *testing.T) {
+	t.Parallel()
+
+	spec := &computev1alpha1.FireboltEngineSpec{
+		Replicas: 3,
+		AutoStop: enabledAutoStopSpec(),
+	}
+	last := metav1.NewTime(fixedNow().Add(-5 * time.Minute))
+	status := &computev1alpha1.FireboltEngineStatus{LastActivityTime: &last}
+
+	d := computeAutoStopDecision(spec, spec.AutoStop, status,
+		AutoStopObservation{NotSafeToStop: true}, fixedNow())
+
+	if d.ScaleAction || d.Reason != AutoStopReasonActivity {
+		t.Fatalf("before the idle timeout the reason stays %q: %+v", AutoStopReasonActivity, d)
+	}
+}
+
+func TestComputeAutoStopDecision_NotSafeToStopAtIdleReplicasDoesNothing(t *testing.T) {
+	t.Parallel()
+
+	spec := &computev1alpha1.FireboltEngineSpec{
+		Replicas: 1,
+		AutoStop: enabledAutoStopSpec(),
+	}
+	spec.AutoStop.IdleReplicas = ptr(int32(1))
+	last := metav1.NewTime(fixedNow().Add(-1 * time.Hour))
+	status := &computev1alpha1.FireboltEngineStatus{LastActivityTime: &last}
+
+	d := computeAutoStopDecision(spec, spec.AutoStop, status,
+		AutoStopObservation{NotSafeToStop: true}, fixedNow())
+
+	if d.ScaleAction || d.Reason == AutoStopReasonNotSafeToStop {
+		t.Fatalf("nothing to block at idleReplicas: %+v", d)
 	}
 }
 
@@ -573,6 +687,35 @@ func TestDecideAutoStopWithEngineIdle_ScalesAtDeadline(t *testing.T) {
 	}
 }
 
+// Work that blocks a stop does not restart the idle timeout: the engine stops
+// at the first check after it reports safe to stop again.
+func TestDecideAutoStopWithEngineIdle_StopsOnceSafeToStop(t *testing.T) {
+	t.Parallel()
+
+	spec := &computev1alpha1.FireboltEngineSpec{Replicas: 3, AutoStop: enabledAutoStopSpec()}
+	status := &computev1alpha1.FireboltEngineStatus{}
+	now := fixedNow()
+
+	idle := 45 * time.Minute
+	blocked := decideAutoStopWithEngineIdle(
+		spec, spec.AutoStop, status, AutoStopObservation{NotSafeToStop: true}, &idle, now)
+	if blocked.ScaleAction || blocked.Reason != AutoStopReasonNotSafeToStop {
+		t.Fatalf("expected the stop to be blocked: %+v", blocked)
+	}
+	if blocked.NewLastActivityTime == nil || !blocked.NewLastActivityTime.Time.Equal(now.Add(-idle)) {
+		t.Fatalf("the engine's own idle history must still be recorded: %v", blocked.NewLastActivityTime)
+	}
+	status.LastActivityTime = blocked.NewLastActivityTime
+
+	now = now.Add(time.Minute)
+	idle += time.Minute
+	stopped := decideAutoStopWithEngineIdle(
+		spec, spec.AutoStop, status, AutoStopObservation{}, &idle, now)
+	if !stopped.ScaleAction || stopped.DesiredReplicas != 0 || stopped.Reason != AutoStopReasonIdle {
+		t.Fatalf("expected scale-down at the first safe check: %+v", stopped)
+	}
+}
+
 func TestDecideAutoStopWithEngineIdle_DoesNotUndoScrapeFailureGrace(t *testing.T) {
 	t.Parallel()
 
@@ -820,5 +963,134 @@ func TestRunAutoStop_DisabledIsIdempotent(t *testing.T) {
 	}
 	if got.ResourceVersion != "1" {
 		t.Errorf("expected no status write (resourceVersion unchanged), got %q", got.ResourceVersion)
+	}
+}
+
+// runAutoStop reads stop readiness from every running pod of the active
+// generation and feeds it to the decision. The pods are served by one HTTP
+// server that answers by pod IP, so this covers the scrape, the fold across
+// pods and the observation the decision receives.
+//
+// Not parallel: it swaps the shared metrics HTTP client.
+func TestRunAutoStop_StopReadinessFromPodScrapes(t *testing.T) {
+	const (
+		idleLine = "firebolt_auto_stop_idle_seconds 3600\n"
+		safe     = idleLine + "firebolt_safe_to_stop 1\n"
+		notSafe  = idleLine + "firebolt_safe_to_stop 0\n"
+		// An engine image that does not expose stop readiness.
+		idleOnly = idleLine
+	)
+
+	tests := []struct {
+		name         string
+		bodies       map[string]string // by pod IP
+		wantReplicas int32
+		wantReason   string
+	}{
+		{
+			name:         "every pod safe to stop",
+			bodies:       map[string]string{"10.0.0.1": safe, "10.0.0.2": safe},
+			wantReplicas: 0,
+			wantReason:   AutoStopReasonIdle,
+		},
+		{
+			name:         "one pod not safe to stop",
+			bodies:       map[string]string{"10.0.0.1": safe, "10.0.0.2": notSafe},
+			wantReplicas: 2,
+			wantReason:   AutoStopReasonNotSafeToStop,
+		},
+		{
+			name:         "first pod not safe to stop",
+			bodies:       map[string]string{"10.0.0.1": notSafe, "10.0.0.2": safe},
+			wantReplicas: 2,
+			wantReason:   AutoStopReasonNotSafeToStop,
+		},
+		{
+			name:         "stop readiness not exposed",
+			bodies:       map[string]string{"10.0.0.1": idleOnly, "10.0.0.2": idleOnly},
+			wantReplicas: 0,
+			wantReason:   AutoStopReasonIdle,
+		},
+		{
+			name:         "stop readiness exposed by one pod only",
+			bodies:       map[string]string{"10.0.0.1": idleOnly, "10.0.0.2": notSafe},
+			wantReplicas: 2,
+			wantReason:   AutoStopReasonNotSafeToStop,
+		},
+		{
+			name: "unreadable stop readiness is a failed scrape",
+			bodies: map[string]string{
+				"10.0.0.1": safe,
+				"10.0.0.2": idleLine + "firebolt_safe_to_stop{pod=\"a\"} 0\n",
+			},
+			wantReplicas: 2,
+			wantReason:   AutoStopReasonScrapeFailed,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				host, _, err := net.SplitHostPort(req.Host)
+				if err != nil {
+					t.Errorf("request host %q: %v", req.Host, err)
+				}
+				body, ok := tt.bodies[host]
+				if !ok {
+					t.Errorf("scrape of unexpected pod IP %q", host)
+				}
+				_, _ = w.Write([]byte(body))
+			}))
+			defer server.Close()
+
+			original := metricsHTTPClient
+			metricsHTTPClient = fixedPortPodIPScraper(strings.TrimPrefix(server.URL, "http://")).client
+			t.Cleanup(func() { metricsHTTPClient = original })
+
+			engine := &computev1alpha1.FireboltEngine{
+				ObjectMeta: metav1.ObjectMeta{Name: "engine", Namespace: "ns"},
+				Spec: computev1alpha1.FireboltEngineSpec{
+					Replicas: 2,
+					AutoStop: &computev1alpha1.AutoStopSpec{
+						Enabled: true, ActiveReplicas: 2,
+						IdleTimeout: &metav1.Duration{Duration: 30 * time.Minute},
+					},
+				},
+				Status: computev1alpha1.FireboltEngineStatus{Phase: computev1alpha1.PhaseStable},
+			}
+			objects := []client.Object{engine}
+			for ip := range tt.bodies {
+				objects = append(objects, &corev1.Pod{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: "engine-g0-" + ip, Namespace: "ns",
+						Labels: map[string]string{LabelEngine: "engine", LabelGeneration: "0"},
+					},
+					Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: ip},
+				})
+			}
+			scheme := wakeTestScheme(t)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).
+				WithStatusSubresource(engine).Build()
+			r := &FireboltEngineReconciler{Client: c, Scheme: scheme,
+				MetricsRecorder: metrics.NoOpEngineRecorder{}}
+
+			ctx := context.Background()
+			result, err := r.runAutoStop(ctx, engine, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Get(ctx, client.ObjectKeyFromObject(engine), engine); err != nil {
+				t.Fatal(err)
+			}
+			if engine.Spec.Replicas != tt.wantReplicas {
+				t.Errorf("spec.replicas: want %d got %d", tt.wantReplicas, engine.Spec.Replicas)
+			}
+			if result.Patched != (tt.wantReplicas != 2) {
+				t.Errorf("Patched: got %v with replicas %d", result.Patched, engine.Spec.Replicas)
+			}
+			if engine.Status.AutoStopReason != tt.wantReason {
+				t.Errorf("status.autoStopReason: want %q got %q", tt.wantReason, engine.Status.AutoStopReason)
+			}
+		})
 	}
 }

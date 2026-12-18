@@ -60,6 +60,10 @@ const (
 	AutoStopReasonScrapeFailed   = "ScrapeFailed"
 	AutoStopReasonIdle           = "Idle"
 	AutoStopReasonWakeRequested  = "WakeRequested"
+	// AutoStopReasonNotSafeToStop covers an engine whose idle timeout has
+	// elapsed while a pod still reports work that a stop would interrupt,
+	// such as maintenance.
+	AutoStopReasonNotSafeToStop = "NotSafeToStop"
 	// AutoStopReasonInitializing covers the first quiet observation on
 	// an engine that has no LastActivityTime yet: there is nothing to
 	// measure idleFor against, so the decision is "anchor the timestamp
@@ -82,6 +86,12 @@ type AutoStopObservation struct {
 	// conservatively treats this as "activity observed" so a broken probe
 	// never trips an unintended scale-down.
 	ScrapeFailed bool
+
+	// NotSafeToStop indicates that at least one pod of the active generation
+	// reported it is not safe to stop. It vetoes idle scale-down without
+	// counting as activity: maintenance does not reset the engine's idle
+	// duration, so the engine stops at the first check after the work ends.
+	NotSafeToStop bool
 
 	// WakeRequestedAt is the most recent moment any gateway received a
 	// query for this engine while it had no ready endpoints, as reported
@@ -137,7 +147,8 @@ type AutoStopDecision struct {
 //  3. Fresh demand wakes a stopped engine; otherwise it stays stopped.
 //  4. Scrape failure or activity refreshes LastActivityTime.
 //  5. Accepted wake demand vetoes idle scale-down until its protection expires.
-//  6. Otherwise evaluate ordinary idle policy.
+//  6. Otherwise evaluate ordinary idle policy; an engine that is not safe to
+//     stop stays up once its idle timeout has elapsed.
 func computeAutoStopDecision(
 	spec *computev1alpha1.FireboltEngineSpec,
 	autoStop *computev1alpha1.AutoStopSpec,
@@ -255,6 +266,15 @@ func computeAutoStopDecision(
 
 	idleFor := now.Sub(status.LastActivityTime.Time)
 	if idleFor >= idleTimeout && spec.Replicas > idleReplicas {
+		if obs.NotSafeToStop {
+			// Not activity: no new LastActivityTime, so the idle history
+			// survives and the engine stops once it is safe to stop.
+			return AutoStopDecision{
+				DesiredReplicas: spec.Replicas,
+				Reason:          AutoStopReasonNotSafeToStop,
+				RequeueAfter:    pollInterval,
+			}
+		}
 		return decisionWithScale(spec.Replicas, idleReplicas, AutoStopReasonIdle, pollInterval)
 	}
 
@@ -478,10 +498,10 @@ type autoStopStepResult struct {
 	RequeueAfter time.Duration
 }
 
-// runAutoStop is the runtime entry point: it scrapes the idle-duration metric,
-// invokes decideAutoStopWithEngineIdle, and applies the decision to the
-// cluster. Returns a no-op result when autoStop is disabled or the
-// engine is mid-rollout.
+// runAutoStop is the runtime entry point: it scrapes the idle-duration and
+// stop-readiness metrics, invokes decideAutoStopWithEngineIdle, and applies
+// the decision to the cluster. Returns a no-op result when autoStop is
+// disabled or the engine is mid-rollout.
 //
 // Why only PhaseStable / PhaseStopped: scaling decisions during a
 // transition would race with the blue-green flow. Patching spec.replicas
@@ -541,10 +561,11 @@ func (r *FireboltEngineReconciler) runAutoStop(
 	}
 	var idleDuration *time.Duration
 	if engine.Spec.Replicas > 0 {
-		idle, failed := r.scrapeAutoStopIdle(ctx, engine)
+		activity, failed := r.scrapeAutoStopActivity(ctx, engine)
 		obs.ScrapeFailed = failed
 		if !failed {
-			idleDuration = &idle
+			idleDuration = &activity.Idle
+			obs.NotSafeToStop = !activity.SafeToStop
 		}
 	}
 
@@ -593,6 +614,11 @@ func (r *FireboltEngineReconciler) runAutoStop(
 
 	statusDirty := false
 	if engine.Status.AutoStopReason != decision.Reason {
+		// The hold has no time limit, so make its start visible in the log.
+		if decision.Reason == AutoStopReasonNotSafeToStop {
+			log.Info("AutoStop holding an idle engine that is not safe to stop",
+				"replicas", engine.Spec.Replicas)
+		}
 		engine.Status.AutoStopReason = decision.Reason
 		statusDirty = true
 	}
@@ -615,20 +641,29 @@ func (r *FireboltEngineReconciler) runAutoStop(
 	return result, nil
 }
 
-// scrapeAutoStopIdle returns the shortest eligibility-filtered idle duration
-// reported by the active generation. A zero value from any pod blocks
-// scale-down, and the shortest non-zero value identifies the most recent
-// activity across the generation.
+// autoStopActivity is what one metric scrape reports about stopping: for a
+// single pod, or combined across the active generation.
+type autoStopActivity struct {
+	// Idle is how long there has been no eligible query activity.
+	Idle time.Duration
+	// SafeToStop is false while eligible queries or maintenance tasks run.
+	SafeToStop bool
+}
+
+// scrapeAutoStopActivity combines the active generation's pods: the shortest
+// eligibility-filtered idle duration, and whether every pod is safe to stop.
+// A zero idle duration from any pod blocks scale-down, and the shortest
+// non-zero value identifies the most recent activity across the generation.
 //
 // We treat "spec.replicas > 0 but no running pods yet" as scrapeFailed for the
 // same reason: a half-rolled generation must not be misread as quiet.
-func (r *FireboltEngineReconciler) scrapeAutoStopIdle(
+func (r *FireboltEngineReconciler) scrapeAutoStopActivity(
 	ctx context.Context,
 	engine *computev1alpha1.FireboltEngine,
-) (time.Duration, bool) {
+) (autoStopActivity, bool) {
 	log := logf.FromContext(ctx).WithValues("engine", engine.Name, "component", "autoStop")
 	if engine.Status.ActiveGeneration < 0 {
-		return 0, true
+		return autoStopActivity{}, true
 	}
 
 	podList := &corev1.PodList{}
@@ -640,32 +675,44 @@ func (r *FireboltEngineReconciler) scrapeAutoStopIdle(
 		}); err != nil {
 		log.Info("List pods failed, treating poll as activity",
 			"error", err.Error())
-		return 0, true
+		return autoStopActivity{}, true
 	}
 
 	// Build once per poll; see checkDrainComplete for the rationale.
 	scraper := r.newPodMetricScraper(ctx, engine)
 
 	sawRunning := false
-	shortestIdle := time.Duration(math.MaxInt64)
+	combined := autoStopActivity{Idle: time.Duration(math.MaxInt64), SafeToStop: true}
 	for i := range podList.Items {
 		pod := &podList.Items[i]
 		if pod.Status.Phase != corev1.PodRunning {
 			continue
 		}
-		podIdle, err := scrapePodAutoStopIdle(ctx, scraper, pod)
+		podActivity, err := scrapePodAutoStopActivity(ctx, scraper, pod)
 		if err != nil {
 			log.Info("Pod scrape failed, treating poll as activity",
 				"pod", pod.Name, "error", err.Error())
-			return 0, true
+			return autoStopActivity{}, true
 		}
-		shortestIdle = minimumIdleDuration(shortestIdle, podIdle)
+		if !podActivity.SafeToStop {
+			log.V(1).Info("Pod is not safe to stop", "pod", pod.Name)
+		}
+		combined = combined.withPod(podActivity)
 		sawRunning = true
 	}
 	if !sawRunning {
-		return 0, true
+		return autoStopActivity{}, true
 	}
-	return shortestIdle, false
+	return combined, false
+}
+
+// withPod folds one pod's sample into the generation's: the most recent
+// activity wins, and one pod that is not safe to stop is enough.
+func (a autoStopActivity) withPod(pod autoStopActivity) autoStopActivity {
+	return autoStopActivity{
+		Idle:       minimumIdleDuration(a.Idle, pod.Idle),
+		SafeToStop: a.SafeToStop && pod.SafeToStop,
+	}
 }
 
 func minimumIdleDuration(current, sample time.Duration) time.Duration {
@@ -675,14 +722,21 @@ func minimumIdleDuration(current, sample time.Duration) time.Duration {
 	return current
 }
 
-func scrapePodAutoStopIdle(
+// scrapePodAutoStopActivity reads one pod's idle duration and stop readiness
+// from a single scrape, which the engine fills from one snapshot of its state.
+//
+// The idle metric is required. The stop-readiness metric is not: an engine
+// image that does not expose it is stopped on idle duration alone. When the
+// metric is present it must be an unlabeled 0 or 1; anything else is an
+// error, like an invalid idle duration.
+func scrapePodAutoStopActivity(
 	ctx context.Context,
 	scraper podMetricScraper,
 	pod *corev1.Pod,
-) (time.Duration, error) {
+) (autoStopActivity, error) {
 	raw, err := scraper.Scrape(ctx, pod)
 	if err != nil {
-		return 0, fmt.Errorf(
+		return autoStopActivity{}, fmt.Errorf(
 			"scraping metrics from pod %s (mode=%s): %w", pod.Name, scraper.Mode(), err)
 	}
 
@@ -691,8 +745,25 @@ func scrapePodAutoStopIdle(
 	maxSeconds := float64(math.MaxInt64) / float64(time.Second)
 	if !ok || math.IsNaN(idleSeconds) || math.IsInf(idleSeconds, 0) ||
 		idleSeconds < 0 || idleSeconds >= maxSeconds {
-		return 0, fmt.Errorf(
+		return autoStopActivity{}, fmt.Errorf(
 			"auto-stop idle metric missing or invalid on pod %s", pod.Name)
 	}
-	return time.Duration(idleSeconds * float64(time.Second)), nil
+
+	safeToStop := true
+	if value, found, valid := parsePrometheusSample(raw, MetricSafeToStop); found {
+		if !valid {
+			return autoStopActivity{}, fmt.Errorf(
+				"stop-readiness metric unreadable on pod %s", pod.Name)
+		}
+		if value != 0 && value != 1 {
+			return autoStopActivity{}, fmt.Errorf(
+				"stop-readiness metric on pod %s is %v, want 0 or 1", pod.Name, value)
+		}
+		safeToStop = value == 1
+	}
+
+	return autoStopActivity{
+		Idle:       time.Duration(idleSeconds * float64(time.Second)),
+		SafeToStop: safeToStop,
+	}, nil
 }

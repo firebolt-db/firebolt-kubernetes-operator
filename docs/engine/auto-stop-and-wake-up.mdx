@@ -46,9 +46,17 @@ When auto-stop is enabled, avoid managing `spec.replicas` with another controlle
 
 ## Scale-down behavior
 
-Each Engine pod reports how long it has had no auto-stop-eligible work. The Firebolt Operator uses the shortest idle duration across the active generation, so activity on any pod blocks scale-down. It does not scale down after a failed scrape or when the metric is missing or invalid.
+Each Engine pod reports how long it has had no auto-stop-eligible work. The Firebolt Operator uses the shortest idle duration across the active generation, so activity on any pod blocks scale-down. It does not scale down after a failed scrape or when the idle duration is missing or invalid.
 
-An active schedule window keeps the Engine at `activeReplicas`. Outside schedule windows, an Engine can scale down to `idleReplicas` once the idle timeout has elapsed and wake protection has expired.
+Each Engine pod also reports whether it is safe to stop. A pod is not safe to stop while it runs auto-stop-eligible queries or maintenance tasks. Maintenance does not count as activity, so the idle duration keeps growing while it runs. When the idle timeout has elapsed but a pod is not safe to stop, the Firebolt Operator keeps the Engine running and reports `NotSafeToStop`. It scales down at the first successful check after every pod is safe to stop, without waiting for another idle timeout. A failed scrape during that wait restarts the idle timeout, as it does at any other time.
+
+The wait has no time limit: an Engine whose maintenance never finishes is not stopped by auto-stop. To stop it anyway, set `spec.replicas` to the idle replica count.
+
+Stop readiness applies only to the auto-stop decision. A rollout, a schedule window, or an edit to `spec.replicas` replaces or removes pods without waiting for maintenance.
+
+Engine images that don't report stop readiness are scaled down on idle duration alone. A stop-readiness value that is present but invalid is treated like a failed scrape.
+
+An active schedule window keeps the Engine at `activeReplicas`. Outside schedule windows, an Engine can scale down to `idleReplicas` once the idle timeout has elapsed, wake protection has expired, and every pod is safe to stop.
 
 Enabling or re-enabling auto-stop uses the Engine's existing idle history. If the Engine has already been idle for `idleTimeout`, the first successful check can scale it down. Enabling auto-stop does not start a fresh timeout.
 
@@ -58,7 +66,7 @@ Inspect the decision and timestamps in Engine status:
 |---|---|
 | `status.lastActivityTime` | Timestamp used to track Engine inactivity. A failed activity-metrics check also refreshes this timestamp to delay scale-down. |
 | `status.lastScaledAt` | Most recent auto-stop replica change. |
-| `status.autoStopReason` | Current decision, such as `ScheduleActive`, `ActivityObserved`, `Idle`, `ScrapeFailed`, `WakeRequested`, or `Disabled`. |
+| `status.autoStopReason` | Current decision, such as `ScheduleActive`, `ActivityObserved`, `Idle`, `NotSafeToStop`, `ScrapeFailed`, `WakeRequested`, or `Disabled`. |
 
 ## Wake a stopped Engine with the Gateway
 

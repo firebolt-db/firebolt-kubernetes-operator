@@ -549,7 +549,7 @@ func TestIsPodDrained_FakeScraper(t *testing.T) {
 	}
 }
 
-func TestScrapePodAutoStopIdle_FakeScraper(t *testing.T) {
+func TestScrapePodAutoStopActivity_IdleDuration(t *testing.T) {
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "engine-0", Namespace: "ns"},
 		Status:     corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.0.0.1"},
@@ -589,7 +589,7 @@ func TestScrapePodAutoStopIdle_FakeScraper(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := scrapePodAutoStopIdle(
+			got, err := scrapePodAutoStopActivity(
 				context.Background(), &fakeScraper{resp: []byte(tt.body)}, pod)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("error: want=%v got=%v", tt.wantErr, err)
@@ -597,8 +597,120 @@ func TestScrapePodAutoStopIdle_FakeScraper(t *testing.T) {
 			if tt.wantErr {
 				return
 			}
-			if got != tt.want {
-				t.Errorf("idle duration: want %v got %v", tt.want, got)
+			if got.Idle != tt.want {
+				t.Errorf("idle duration: want %v got %v", tt.want, got.Idle)
+			}
+		})
+	}
+}
+
+func TestScrapePodAutoStopActivity_SafeToStop(t *testing.T) {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "engine-0", Namespace: "ns"},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.0.0.1"},
+	}
+	const idle = "firebolt_auto_stop_idle_seconds 3600\n"
+
+	tests := []struct {
+		name     string
+		body     string
+		wantSafe bool
+		wantErr  bool
+	}{
+		{name: "safe", body: idle + "firebolt_safe_to_stop 1\n", wantSafe: true},
+		{name: "not safe", body: idle + "firebolt_safe_to_stop 0\n", wantSafe: false},
+		{name: "not safe before the idle metric", body: "firebolt_safe_to_stop 0\n" + idle, wantSafe: false},
+		// An engine image without the metric is stopped on idle duration alone.
+		{name: "metric absent", body: idle, wantSafe: true},
+		{name: "not a boolean", body: idle + "firebolt_safe_to_stop 2\n", wantErr: true},
+		{name: "fraction", body: idle + "firebolt_safe_to_stop 0.5\n", wantErr: true},
+		{name: "negative", body: idle + "firebolt_safe_to_stop -1\n", wantErr: true},
+		{name: "not a number", body: idle + "firebolt_safe_to_stop NaN\n", wantErr: true},
+		{name: "unparsable", body: idle + "firebolt_safe_to_stop yes\n", wantErr: true},
+		// Only an absent metric falls back to idle duration. A form this
+		// parser does not read must not be mistaken for absence.
+		{name: "labeled", body: idle + "firebolt_safe_to_stop{pod=\"a\"} 0\n", wantErr: true},
+		{name: "empty label set", body: idle + "firebolt_safe_to_stop{} 0\n", wantErr: true},
+		{name: "tab separated", body: idle + "firebolt_safe_to_stop\t0\n", wantSafe: false},
+		{name: "leading blank", body: idle + " firebolt_safe_to_stop 0\n", wantSafe: false},
+		// Stop readiness never stands in for a missing idle duration.
+		{name: "idle metric absent", body: "firebolt_safe_to_stop 1\n", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := scrapePodAutoStopActivity(
+				context.Background(), &fakeScraper{resp: []byte(tt.body)}, pod)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("error: want=%v got=%v", tt.wantErr, err)
+			}
+			if tt.wantErr {
+				return
+			}
+			if got.SafeToStop != tt.wantSafe {
+				t.Errorf("safe to stop: want %v got %v", tt.wantSafe, got.SafeToStop)
+			}
+			if got.Idle != time.Hour {
+				t.Errorf("idle duration: want %v got %v", time.Hour, got.Idle)
+			}
+		})
+	}
+}
+
+func TestAutoStopActivityWithPod(t *testing.T) {
+	combined := autoStopActivity{Idle: time.Duration(math.MaxInt64), SafeToStop: true}
+	for _, pod := range []autoStopActivity{
+		{Idle: 40 * time.Minute, SafeToStop: true},
+		{Idle: 35 * time.Minute, SafeToStop: false},
+		{Idle: 50 * time.Minute, SafeToStop: true},
+	} {
+		combined = combined.withPod(pod)
+	}
+	if combined.Idle != 35*time.Minute {
+		t.Errorf("idle duration: want the shortest, got %v", combined.Idle)
+	}
+	if combined.SafeToStop {
+		t.Error("one pod that is not safe to stop must block the generation")
+	}
+
+	allSafe := autoStopActivity{Idle: time.Duration(math.MaxInt64), SafeToStop: true}.
+		withPod(autoStopActivity{Idle: time.Minute, SafeToStop: true})
+	if !allSafe.SafeToStop {
+		t.Error("a generation whose pods are all safe to stop must be safe to stop")
+	}
+}
+
+func TestParsePrometheusSample(t *testing.T) {
+	tests := []struct {
+		name      string
+		body      string
+		want      float64
+		wantFound bool
+		wantValid bool
+	}{
+		{name: "present", body: "# TYPE m gauge\nm 1\n", want: 1, wantFound: true, wantValid: true},
+		{name: "with timestamp", body: "m 0 1700000000000\n", want: 0, wantFound: true, wantValid: true},
+		{name: "absent", body: "other 1\n"},
+		{name: "longer name is another metric", body: "m_total 1\n"},
+		{name: "tab separated", body: "m\t1\n", want: 1, wantFound: true, wantValid: true},
+		{name: "leading blanks", body: "  m 1\n", want: 1, wantFound: true, wantValid: true},
+		{name: "tab before the timestamp", body: "m 1\t1700000000000\n", want: 1, wantFound: true, wantValid: true},
+		{name: "labeled only is present but unreadable", body: "m{pod=\"a\"} 1\n", wantFound: true},
+		{name: "empty label set is present but unreadable", body: "m{} 1\n", wantFound: true},
+		{
+			name: "unlabeled sample after a labeled one", body: "m{pod=\"a\"} 0\nm 1\n",
+			want: 1, wantFound: true, wantValid: true,
+		},
+		{name: "no value", body: "m\n", wantFound: true},
+		{name: "unparsable", body: "m yes\n", wantFound: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, found, valid := parsePrometheusSample([]byte(tt.body), "m")
+			if found != tt.wantFound || valid != tt.wantValid {
+				t.Fatalf("found/valid: want %v/%v got %v/%v", tt.wantFound, tt.wantValid, found, valid)
+			}
+			if valid && got != tt.want {
+				t.Errorf("value: want %v got %v", tt.want, got)
 			}
 		})
 	}

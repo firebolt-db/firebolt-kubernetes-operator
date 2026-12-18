@@ -155,6 +155,9 @@ Activities == {"quiet", "busy", "scrapeFailed"}
 
 \* status.autoStopReason tokens this protocol can write. "Disabled" and
 \* "ScheduleActive" belong to the two branches deliberately left out of scope.
+\* So does "NotSafeToStop": a pod's stop readiness can replace
+\* ReconcileIdle_ScaleDown with a step that changes nothing but the reason,
+\* which no property here observes. Go unit tests cover it.
 \* "Initializing" is accepted as an initial legacy status, but never emitted.
 Reasons == {"Stopped", "WakeRequested", "ScrapeFailed", "ActivityObserved",
             "Idle", "Initializing"}

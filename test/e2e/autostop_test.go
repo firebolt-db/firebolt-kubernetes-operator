@@ -20,11 +20,14 @@ limitations under the License.
 package e2e
 
 import (
+	"encoding/json"
+	"fmt"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	computev1alpha1 "github.com/firebolt-db/firebolt-kubernetes-operator/api/v1alpha1"
@@ -178,4 +181,178 @@ var _ = Describe("Firebolt Engine AutoStop", func() {
 			Expect(WaitForResourcesDeleted(ctx, engineName, resourceCleanupTimeout)).To(Succeed())
 		})
 	})
+
+	// Stop readiness: an engine past its idle timeout must stay up while a
+	// pod reports firebolt_safe_to_stop=0, which maintenance (auto-vacuum)
+	// causes without resetting the idle clock. The unit tests pin the
+	// decision table; this spec pins the contract against a real engine:
+	// the gauge reads 0 during maintenance and the operator holds then.
+	//
+	// User-table auto-vacuum (off by default) is enabled with a 1s scan,
+	// and every job sleeps five minutes before commit, holding the
+	// maintenance guard for the whole sleep; the fb_catalog pipeline is
+	// disabled so catalog churn cannot add jobs. The premise is >128 bad
+	// tablets (the default threshold) from single-row inserts — a lower
+	// threshold would re-vacuum the merged table forever, since a small
+	// tablet is always "bad".
+	//
+	// The release (stop once maintenance ends) is deliberately not
+	// asserted: vacuum's own job bookkeeping churn re-triggers jobs at the
+	// sleep interval, so there is no bounded moment at which the gauge
+	// returns to 1. Release is covered by the unit tests and by the
+	// engine-metrics spec's settle assertion instead.
+	Describe("AutoStop Stop Readiness", Ordered, func() {
+		const (
+			// Long enough that the vacuum job starts and is sleeping well
+			// before the first stop decision; short enough for the suite.
+			readinessIdleTimeout = 90 * time.Second
+			// Holds the maintenance guard past the idle deadline with a wide
+			// margin, so the hold is observable without racing the job's end.
+			vacuumSleepBeforeCommit = 300 * time.Second
+			readinessHoldObserve    = 60 * time.Second
+			// readinessTabletCount exceeds the default
+			// min_bad_tablets_threshold (128) so one vacuum job runs.
+			readinessTabletCount = 150
+		)
+		var (
+			instanceName = "inst-readiness" + queryConfig.Suffix
+			engineName   = "test-readiness" + queryConfig.Suffix + "-engine"
+			clientPod    = "client-readiness" + queryConfig.Suffix
+			lc           *TestInstanceLifecycle
+		)
+		RegisterFailedSpecPodLogDump(&instanceName, &engineName)
+
+		BeforeAll(func() {
+			By("Setting up FireboltInstance with ApiserverProxy metric scraping")
+			var err error
+			lc, err = SetupTestInstanceWithScrapeMode(ctx, instanceName, computev1alpha1.MetricScrapeModeApiserverProxy)
+			Expect(err).NotTo(HaveOccurred())
+			By("Creating client pod")
+			Expect(CreateClientPod(ctx, clientPod)).To(Succeed())
+		})
+
+		AfterAll(func() {
+			By("Cleaning up stop-readiness test")
+			defer TeardownTestInstance(ctx, lc)
+			DeleteClientPod(ctx, clientPod)
+			Expect(DeleteEngine(ctx, engineName)).To(Succeed())
+			Expect(WaitForResourcesDeleted(ctx, engineName, resourceCleanupTimeout)).To(Succeed())
+		})
+
+		It("should hold an idle engine while maintenance reports it is not safe to stop", func() {
+			By("Creating an engine with autoStop and slowed auto-vacuum commits")
+			idleReplicas := int32(0)
+			Expect(createEngine(ctx, instanceName, engineName, 1, "graceful", nil,
+				func(engine *computev1alpha1.FireboltEngine) {
+					engine.Spec.AutoStop = &computev1alpha1.AutoStopSpec{
+						Enabled:        true,
+						ActiveReplicas: 1,
+						IdleReplicas:   &idleReplicas,
+						IdleTimeout:    &metav1.Duration{Duration: readinessIdleTimeout},
+						PollInterval:   &metav1.Duration{Duration: autoStopPollInterval},
+					}
+					Expect(mergeAutoVacuumSlowCommit(engine, vacuumSleepBeforeCommit)).To(Succeed())
+				})).To(Succeed())
+			Expect(WaitForEngineReady(ctx, engineName, 1, clusterReadyTimeout)).To(Succeed())
+			Expect(WaitForEngineStable(ctx, engineName, clusterReadyTimeout)).To(Succeed())
+
+			By("Resolving the engine pod to poll its stop-readiness gauge")
+			_, activeGen, err := GetEngineGeneration(ctx, engineName)
+			Expect(err).NotTo(HaveOccurred())
+			enginePods, err := EnginePodsForGeneration(ctx, engineName, activeGen)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(enginePods).To(HaveLen(1))
+			podIP := enginePods[0].Status.PodIP
+			Expect(podIP).NotTo(BeEmpty())
+
+			By("Creating vacuum work: one tablet per single-row insert")
+			_, err = RunQuery(ctx, clientPod, engineName,
+				"CREATE TABLE IF NOT EXISTS av_hold (x INT)")
+			Expect(err).NotTo(HaveOccurred())
+			for i := range readinessTabletCount {
+				_, err = RunQuery(ctx, clientPod, engineName,
+					fmt.Sprintf("INSERT INTO av_hold VALUES (%d)", i))
+				Expect(err).NotTo(HaveOccurred())
+			}
+
+			// No query load runs after this point, so a 0 can only come from
+			// maintenance. The job sleeps five minutes before commit, so once
+			// the gauge reads 0 the hold below has its premise for long enough.
+			By("Waiting for maintenance to report the engine not safe to stop")
+			Eventually(func(g Gomega) {
+				body, err := scrapeEnginePodMetrics(ctx, clientPod, podIP)
+				g.Expect(err).NotTo(HaveOccurred())
+				safe, ok := parseEngineGauge(body, metricSafeToStop)
+				g.Expect(ok).To(BeTrue(),
+					"%s missing from the engine metrics endpoint", metricSafeToStop)
+				g.Expect(safe).To(Equal(int64(0)),
+					"no auto-vacuum job has taken the maintenance guard yet; "+
+						"either the inserts did not produce enough tablets or the job never started")
+			}, 60*time.Second, 2*time.Second).Should(Succeed())
+
+			By("Waiting out the idle timeout: the engine must be held, not stopped")
+			// A transient scrape failure reports ScrapeFailed and restarts the
+			// idle timeout, so the budget tolerates one.
+			Eventually(func(g Gomega) {
+				engine, err := GetEngine(ctx, engineName)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(engine.Spec.Replicas).To(Equal(int32(1)),
+					"autoStop scaled an engine down while it reported not safe to stop (reason=%s)",
+					engine.Status.AutoStopReason)
+				g.Expect(engine.Status.AutoStopReason).To(Equal("NotSafeToStop"),
+					"idle timeout elapsed with maintenance in flight, want NotSafeToStop, got %s",
+					engine.Status.AutoStopReason)
+			}, 2*readinessIdleTimeout+time.Minute, autoStopPollInterval).Should(Succeed())
+
+			By("Checking the hold persists while maintenance sleeps")
+			// Replicas only: a scrape failure would move the reason to
+			// ScrapeFailed without ending the hold.
+			Consistently(func(g Gomega) {
+				engine, err := GetEngine(ctx, engineName)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(engine.Spec.Replicas).To(Equal(int32(1)),
+					"the hold lapsed while maintenance still reports not safe to stop (reason=%s)",
+					engine.Status.AutoStopReason)
+			}, readinessHoldObserve, autoStopPollInterval).Should(Succeed())
+
+			By("Deleting engine")
+			Expect(DeleteEngine(ctx, engineName)).To(Succeed())
+			Expect(WaitForResourcesDeleted(ctx, engineName, resourceCleanupTimeout)).To(Succeed())
+		})
+	})
 })
+
+// mergeAutoVacuumSlowCommit merges the auto-vacuum settings the stop
+// readiness spec needs into customEngineConfig. Only engine.auto_vacuum.*
+// keys are legal: a top-level "firebolt" section makes the engine reject
+// config.yaml at startup, and debug_run_forever is a legacy key the schema
+// does not expose, so the hold uses debug_sleep_before_commit_ms.
+func mergeAutoVacuumSlowCommit(engine *computev1alpha1.FireboltEngine, sleep time.Duration) error {
+	cfg := map[string]any{}
+	if engine.Spec.CustomEngineConfig != nil {
+		if err := json.Unmarshal(engine.Spec.CustomEngineConfig.Raw, &cfg); err != nil {
+			return fmt.Errorf("decode customEngineConfig: %w", err)
+		}
+	}
+	eng, _ := cfg["engine"].(map[string]any)
+	if eng == nil {
+		eng = map[string]any{}
+	}
+	eng["auto_vacuum"] = map[string]any{
+		// User-table auto-vacuum is off by default; the fb_catalog
+		// pipeline is disabled so catalog churn cannot chain further
+		// jobs and make the engine's return to safe-to-stop unobservable.
+		"enabled":                      true,
+		"fb_catalog_enabled":           false,
+		"periodic_check_interval_s":    1,
+		"run_on_first_dml":             true,
+		"debug_sleep_before_commit_ms": sleep.Milliseconds(),
+	}
+	cfg["engine"] = eng
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("encode customEngineConfig: %w", err)
+	}
+	engine.Spec.CustomEngineConfig = &apiextensionsv1.JSON{Raw: raw}
+	return nil
+}

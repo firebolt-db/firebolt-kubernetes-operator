@@ -542,30 +542,51 @@ func parsePrometheusGauge(body []byte, name string) (int64, bool) {
 // parsePrometheusValue pulls one unlabeled scalar sample from a Prometheus
 // text exposition. It accepts the optional sample timestamp form.
 func parsePrometheusValue(body []byte, name string) (float64, bool) {
-	prefix := name + " "
+	v, found, valid := parsePrometheusSample(body, name)
+	return v, found && valid
+}
+
+// parsePrometheusSample is parsePrometheusValue for callers that treat an
+// absent metric differently from one that is present but unreadable. found
+// reports that the body names the metric at all; valid, that an unlabeled
+// sample with a parsable value was read. A metric that appears only with
+// labels is found but not valid, so a caller that tolerates absence still
+// fails closed on it.
+func parsePrometheusSample(body []byte, name string) (v float64, found, valid bool) {
 	scanner := bufio.NewScanner(bytes.NewReader(body))
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	for scanner.Scan() {
-		line := scanner.Text()
+		// The exposition format allows blanks and tabs around and between tokens.
+		line := strings.TrimLeft(scanner.Text(), " \t")
 		if line == "" || line[0] == '#' {
 			continue
 		}
-		if !strings.HasPrefix(line, prefix) {
+		if !strings.HasPrefix(line, name) {
 			continue
 		}
-		rest := strings.TrimSpace(line[len(prefix):])
-		// Strip an optional trailing timestamp: "<value> [<ts>]".
-		if idx := strings.IndexByte(rest, ' '); idx >= 0 {
-			rest = rest[:idx]
+		rest := line[len(name):]
+		if rest == "" || rest[0] == '{' {
+			found = true
+			continue
+		}
+		if rest[0] != ' ' && rest[0] != '\t' {
+			// A longer metric name that starts with this one.
+			continue
+		}
+		// "<value> [<timestamp>]": the timestamp, when present, is ignored.
+		fields := strings.Fields(rest)
+		if len(fields) == 0 {
+			found = true
+			continue
 		}
 		// Prometheus gauges are float64; counters we care about are
 		// integer-valued in practice but we parse as float and clamp to
 		// avoid being tripped up by "3.0" vs "3" from exporters.
-		v, err := strconv.ParseFloat(rest, 64)
+		parsed, err := strconv.ParseFloat(fields[0], 64)
 		if err != nil {
-			return 0, false
+			return 0, true, false
 		}
-		return v, true
+		return parsed, true, true
 	}
-	return 0, false
+	return 0, found, false
 }

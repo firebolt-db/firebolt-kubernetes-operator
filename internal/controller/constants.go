@@ -226,6 +226,10 @@ const (
 	MetricSuspendedQueries = "firebolt_suspended_queries"
 	// MetricAutoStopIdleSeconds reports how long the engine pod has had no eligible query activity.
 	MetricAutoStopIdleSeconds = "firebolt_auto_stop_idle_seconds"
+	// MetricSafeToStop is 1 when the engine pod has no eligible queries and no
+	// maintenance tasks, and 0 otherwise. Maintenance does not reset the idle
+	// duration, so an idle pod can still report 0.
+	MetricSafeToStop = "firebolt_safe_to_stop"
 
 	// ConfigMountPath is where the engine config.yaml is mounted in the container.
 	// With --server-config unset the engine falls back to <data-dir>/config.yaml,

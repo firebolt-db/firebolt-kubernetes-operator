@@ -46,6 +46,13 @@ const (
 
 	metricRunningQueries   = "firebolt_running_queries"
 	metricSuspendedQueries = "firebolt_suspended_queries"
+	// metricSafeToStop and metricAutoStopIdleSeconds are the two gauges the
+	// operator's autoStop consumes: the idle duration drives the decision,
+	// and stop readiness vetoes it while maintenance runs. This spec pins
+	// the engine's side of that contract the same way it pins the drain
+	// gauges above.
+	metricSafeToStop          = "firebolt_safe_to_stop"
+	metricAutoStopIdleSeconds = "firebolt_auto_stop_idle_seconds"
 	// metricAnyStateQueries counts queries the engine holds in ANY state,
 	// not just RUNNING/SUSPENDED. Tracked alongside the drain gauges so a
 	// failure can distinguish "the engine never saw the queries" from "the
@@ -88,27 +95,39 @@ func scrapeEnginePodMetrics(ctx context.Context, clientPod, podIP string) (strin
 }
 
 // parseEngineGauge mirrors the operator's parsePrometheusGauge
-// (internal/controller/engine_state.go) line by line: skip blank and "#"
-// metadata lines, match the exact unlabeled sample name followed by a space,
-// strip an optional trailing timestamp ("<value> [<ts>]"), parse as float,
-// clamp to int64. The parser is duplicated here because the operator's is
-// unexported; the semantics must stay aligned so this spec measures exactly
-// the value the drain check consumes — any divergence (e.g. mishandling a
-// timestamped sample) would make the test disagree with production drain.
+// (internal/controller/engine_state.go): skip blank and "#" metadata lines,
+// allow the blanks and tabs the exposition format permits, match the exact
+// unlabeled sample name, strip an optional trailing timestamp
+// ("<value> [<ts>]"), parse as float, clamp to int64. A sample that appears
+// only with labels is unreadable, not absent. The parser is duplicated here
+// because the operator's is unexported; the semantics must stay aligned so
+// this spec measures exactly the value the drain check and autoStop consume —
+// any divergence (e.g. mishandling a timestamped sample) would make the test
+// disagree with production.
 func parseEngineGauge(body, name string) (int64, bool) {
-	prefix := name + " "
 	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimLeft(line, " \t")
 		if line == "" || line[0] == '#' {
 			continue
 		}
-		if !strings.HasPrefix(line, prefix) {
+		if !strings.HasPrefix(line, name) {
 			continue
 		}
-		rest := strings.TrimSpace(line[len(prefix):])
-		if idx := strings.IndexByte(rest, ' '); idx >= 0 {
-			rest = rest[:idx]
+		rest := line[len(name):]
+		if rest == "" || rest[0] == '{' {
+			// Labeled or valueless sample: present but unreadable; a
+			// later unlabeled sample can still match.
+			continue
 		}
-		v, err := strconv.ParseFloat(rest, 64)
+		if rest[0] != ' ' && rest[0] != '\t' {
+			// A longer metric name that starts with this one.
+			continue
+		}
+		fields := strings.Fields(rest)
+		if len(fields) == 0 {
+			continue
+		}
+		v, err := strconv.ParseFloat(fields[0], 64)
 		if err != nil {
 			return 0, false
 		}
@@ -155,15 +174,21 @@ type gaugeLoadStats struct {
 	maxRunning   int64
 	maxSuspended int64
 	maxAnyState  int64
-	polls        int
-	lastBody     string
+	// minSafeToStop is the smallest firebolt_safe_to_stop sample seen
+	// mid-load: 0 proves the engine reports "not safe to stop" while it
+	// serves queries. sawSafeToStop records that the gauge was present at
+	// all, so a missing gauge fails with its own message.
+	minSafeToStop int64
+	sawSafeToStop bool
+	polls         int
+	lastBody      string
 }
 
 // observeGaugesUnderLoad keeps the given query continuously in flight
 // (back-to-back worker loops) for the whole window while polling the engine
 // pod's metrics endpoint, recording the maxima of the query-state gauges.
 func observeGaugesUnderLoad(ctx context.Context, clientPod, engineName, podIP, sql string, workers int, window time.Duration) gaugeLoadStats {
-	stats := gaugeLoadStats{failureReasons: map[string]int{}}
+	stats := gaugeLoadStats{failureReasons: map[string]int{}, minSafeToStop: 1}
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -216,6 +241,12 @@ func observeGaugesUnderLoad(ctx context.Context, clientPod, engineName, podIP, s
 			}
 			if v, ok := parseEngineGauge(body, metricAnyStateQueries); ok && v > stats.maxAnyState {
 				stats.maxAnyState = v
+			}
+			if v, ok := parseEngineGauge(body, metricSafeToStop); ok {
+				stats.sawSafeToStop = true
+				if v < stats.minSafeToStop {
+					stats.minSafeToStop = v
+				}
 			}
 		}
 		time.Sleep(metricPollInterval)
@@ -288,6 +319,18 @@ var _ = Describe("Firebolt Engine Metrics", func() {
 				metricRunningQueries, metricSuspendedQueries, queryGaugeLines(body))
 			GinkgoWriter.Printf("Idle baseline: active (running+suspended) = %d\n", baseline)
 
+			By("Checking the auto-stop gauges on a quiet engine")
+			safeBaseline, ok := parseEngineGauge(body, metricSafeToStop)
+			Expect(ok).To(BeTrue(),
+				"%s missing from the engine metrics endpoint; without it autoStop falls back to "+
+					"idle duration alone and can stop the engine mid-maintenance", metricSafeToStop)
+			Expect(safeBaseline).To(Equal(int64(1)),
+				"a quiet engine must report %s=1, got %d", metricSafeToStop, safeBaseline)
+			_, ok = parseEngineGauge(body, metricAutoStopIdleSeconds)
+			Expect(ok).To(BeTrue(),
+				"%s missing from the engine metrics endpoint; autoStop fails closed without it",
+				metricAutoStopIdleSeconds)
+
 			// Both load shapes keep two workers looping their query
 			// back-to-back so the engine is continuously busy for the whole
 			// observation window regardless of individual query duration.
@@ -333,6 +376,18 @@ var _ = Describe("Firebolt Engine Metrics", func() {
 				streamStats.succeeded, metricAnyStateQueries, streamStats.maxAnyState,
 				queryGaugeLines(streamStats.lastBody))
 
+			// Only the compute-bound phase is asserted: its back-to-back
+			// execution keeps a query awake at essentially every instant,
+			// while the streaming phase parks queries in SUSPENDED, which
+			// does not count against stop readiness.
+			Expect(computeStats.sawSafeToStop).To(BeTrue(),
+				"%s missing from every mid-load scrape; autoStop would fall back to idle duration alone",
+				metricSafeToStop)
+			Expect(computeStats.minSafeToStop).To(Equal(int64(0)),
+				"%s never read 0 while compute-bound queries were continuously in flight (%d succeeded); "+
+					"autoStop could stop a busy engine that reports itself safe to stop",
+				metricSafeToStop, computeStats.succeeded)
+
 			By("Waiting for the active-query gauges to settle back to the baseline")
 			Eventually(func(g Gomega) {
 				body, err := scrapeEnginePodMetrics(ctx, clientPod, podIP)
@@ -342,6 +397,11 @@ var _ = Describe("Firebolt Engine Metrics", func() {
 				g.Expect(v).To(BeNumerically("<=", baseline),
 					"active queries (%s+%s) stuck above baseline after load stopped; isPodDrained would never release the pod",
 					metricRunningQueries, metricSuspendedQueries)
+				safe, ok := parseEngineGauge(body, metricSafeToStop)
+				g.Expect(ok).To(BeTrue())
+				g.Expect(safe).To(Equal(int64(1)),
+					"%s did not return to 1 after the load stopped; autoStop would hold a quiet engine forever",
+					metricSafeToStop)
 			}, metricSettleTimeout, metricPollInterval).Should(Succeed())
 
 			By("Deleting engine")

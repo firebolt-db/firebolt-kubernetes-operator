@@ -4396,7 +4396,7 @@ spec:
                 description: |-
                   AutoStopReason is a short token describing the most recent auto-stop
                   decision: "Idle", "ScheduleActive", "ActivityObserved", "ScrapeFailed",
-                  "Disabled", "Stopped", "Initializing", "WakeRequested".
+                  "Disabled", "Stopped", "Initializing", "WakeRequested", "NotSafeToStop".
                 type: string
               conditions:
                 description: Conditions represent the latest available observations

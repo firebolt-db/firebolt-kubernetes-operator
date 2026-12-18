@@ -272,7 +272,7 @@ var _ = SynchronizedBeforeSuite(func() {
 	// The engine refuses to start without managed_storage pointing at object
 	// storage when dedicated-pensieve mode is on. Stand up floci once for the
 	// whole suite; engines created by CreateEngineWithRollout target it via
-	// spec.customEngineConfig.firebolt.managed_storage.
+	// the top-level "storage" section of spec.customEngineConfig.
 	flociCtx, flociCancel := context.WithTimeout(ctx, flociSetupTimeout)
 	defer flociCancel()
 	Expect(setupFloci(flociCtx, testNamespace)).To(Succeed())
