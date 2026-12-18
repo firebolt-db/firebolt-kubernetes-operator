@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.17](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-v0.17.16...firebolt-operator-v0.17.17) (2026-12-18)
+
+
+### Dependencies
+
+* **deps:** bump golang from 1.27.3 to 1.27.4 in the docker group ([#349](https://github.com/firebolt-db/firebolt-kubernetes-operator/issues/349)) ([74c9001](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/74c9001e1697710a85487b793678012f781f427e))
+
 ## [0.17.16](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-v0.17.15...firebolt-operator-v0.17.16) (2026-12-17)
 
 
