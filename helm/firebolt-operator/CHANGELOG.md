@@ -2,6 +2,19 @@
 
 appVersion: v0.1.1
 
+## [0.15.0](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-chart-0.14.8...firebolt-operator-chart-0.15.0) (2026-12-18)
+
+
+### Features
+
+* **controller:** keep an idle engine up while it is not safe to stop (FB-6279) ([#359](https://github.com/firebolt-db/firebolt-kubernetes-operator/issues/359)) ([a327481](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/a3274814dad3b6b2a7997ffd264ab91c94834ff3))
+
+
+### Dependencies
+
+* **deps:** set chart appVersion to v0.17.16 ([53ce52c](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/53ce52c3522608a5d2a5e9793a425998f2c2b957))
+* **deps:** set chart appVersion to v0.17.17 ([e21ca6c](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/e21ca6cae4ab0fb61c257b897e9d74914bbc8799))
+
 ## [0.14.8](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-chart-0.14.7...firebolt-operator-chart-0.14.8) (2026-12-14)
 
 
