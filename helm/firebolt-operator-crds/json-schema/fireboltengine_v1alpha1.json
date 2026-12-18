@@ -7723,7 +7723,7 @@
           "type": "string"
         },
         "autoStopReason": {
-          "description": "AutoStopReason is a short token describing the most recent auto-stop\ndecision: \"Idle\", \"ScheduleActive\", \"ActivityObserved\", \"ScrapeFailed\",\n\"Disabled\", \"Stopped\", \"Initializing\", \"WakeRequested\".",
+          "description": "AutoStopReason is a short token describing the most recent auto-stop\ndecision: \"Idle\", \"ScheduleActive\", \"ActivityObserved\", \"ScrapeFailed\",\n\"Disabled\", \"Stopped\", \"Initializing\", \"WakeRequested\", \"NotSafeToStop\".",
           "type": "string"
         },
         "conditions": {

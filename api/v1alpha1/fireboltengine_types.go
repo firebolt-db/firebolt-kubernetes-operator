@@ -150,7 +150,9 @@ const (
 // wake-up is requested, and scales down to IdleReplicas after IdleTimeout with
 // no eligible query activity. Each engine pod reports its current idle
 // duration; the shortest duration across the active generation controls
-// scale-down. Missing or invalid metrics prevent scale-down.
+// scale-down. A missing or invalid idle duration prevents scale-down. Each
+// pod also reports whether it is safe to stop; a pod that is not, for
+// example during maintenance, keeps an idle engine at its current replicas.
 // +kubebuilder:validation:XValidation:rule="self.activeReplicas >= (has(self.idleReplicas) ? self.idleReplicas : 0)",message="activeReplicas must be >= idleReplicas"
 type AutoStopSpec struct {
 	// Enabled turns auto-stop on for this engine. Defaults to false.
@@ -544,7 +546,7 @@ type FireboltEngineStatus struct {
 
 	// AutoStopReason is a short token describing the most recent auto-stop
 	// decision: "Idle", "ScheduleActive", "ActivityObserved", "ScrapeFailed",
-	// "Disabled", "Stopped", "Initializing", "WakeRequested".
+	// "Disabled", "Stopped", "Initializing", "WakeRequested", "NotSafeToStop".
 	// +optional
 	AutoStopReason string `json:"autoStopReason,omitempty"`
 

@@ -82,7 +82,11 @@ The Firebolt Operator applies Engine changes with blue-green generations:
 
 The active generation remains available while the replacement starts. Plan cluster capacity for both generations to coexist during a rollout. See [Engine scaling](./engine/engine-scaling) and [Engine rollouts](./engine/engine-rollouts).
 
-Auto-stop reads the eligibility-filtered idle duration from every active-generation Engine pod. The shortest duration across the generation controls scale-down, so activity on any pod resets the Engine-wide idle clock. Missing or invalid metrics prevent scale-down. The Firebolt Operator schedules a check for the remaining idle window, with a one-second minimum delay, and revalidates before changing replicas. Newer activity therefore moves the deadline without adding a full polling-interval delay.
+Auto-stop reads the eligibility-filtered idle duration from every active-generation Engine pod. The shortest duration across the generation controls scale-down, so activity on any pod resets the Engine-wide idle clock. A missing or invalid idle duration prevents scale-down. The Firebolt Operator schedules a check for the remaining idle window, with a one-second minimum delay, and revalidates before changing replicas. Newer activity therefore moves the deadline without adding a full polling-interval delay.
+
+Each pod also reports whether it is safe to stop, which is false while it runs eligible queries or maintenance tasks. Maintenance does not reset the idle duration. Once the idle timeout has elapsed, one pod that is not safe to stop keeps the Engine at its current replicas. This hold is not counted as activity, so the Engine scales down at the first successful check after every pod is safe to stop. A failed check during the hold still refreshes the stored activity timestamp and restarts the idle timeout. An Engine image that does not report stop readiness is scaled down on idle duration alone. A stop-readiness value that is present but is not an unlabeled `0` or `1` fails the check.
+
+Stop readiness is read only when auto-stop decides to scale down. The hold has no time limit. Schedule windows, rollouts, drain checks, and edits to `spec.replicas` do not read it.
 
 The first successful check uses the Engine's existing idle history, including when you re-enable auto-stop. It can scale down an already-idle Engine immediately. A failed check refreshes the stored activity timestamp. An older Engine observation cannot erase that grace period.
 

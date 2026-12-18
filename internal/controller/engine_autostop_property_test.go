@@ -23,6 +23,7 @@ package controller
 //     PollInterval) tuning knobs
 //   - status.LastActivityTime nil vs. age in (-1h, +1h] vs. now
 //   - obs.ActiveQueries / obs.SuspendedQueries / obs.ScrapeFailed
+//   - obs.NotSafeToStop
 //   - obs.WakeRequestedAt nil vs. age in (-2*TTL, +TTL]
 //   - an optional Schedule window encompassing or not encompassing now
 //
@@ -106,6 +107,43 @@ func TestComputeAutoStopDecision_Properties(t *testing.T) {
 			}
 		})
 	})
+	// The general draw below rarely lands on an engine that is quiet, past
+	// its idle timeout, above idleReplicas and outside any schedule or wake
+	// protection. This check draws only such engines, so the stop-readiness
+	// veto is exercised on every iteration.
+	t.Run("stop_readiness", func(t *testing.T) {
+		rapid.Check(t, func(t *rapid.T) {
+			idleReplicas := int32(rapid.IntRange(0, 5).Draw(t, "idleReplicas"))
+			replicas := idleReplicas + int32(rapid.IntRange(1, 5).Draw(t, "replicasAboveIdle"))
+			idle := time.Duration(rapid.IntRange(1, 120).Draw(t, "idleMinutes")) * time.Minute
+			policy := &computev1alpha1.AutoStopSpec{
+				Enabled: true, ActiveReplicas: replicas, IdleReplicas: &idleReplicas,
+				IdleTimeout: &metav1.Duration{Duration: idle},
+			}
+			spec := &computev1alpha1.FireboltEngineSpec{Replicas: replicas, AutoStop: policy}
+			pastTimeout := time.Duration(rapid.IntRange(0, 7200).Draw(t, "secondsPastTimeout")) * time.Second
+			last := metav1.NewTime(referenceTime.Add(-idle - pastTimeout))
+			status := &computev1alpha1.FireboltEngineStatus{LastActivityTime: &last}
+			notSafe := rapid.Bool().Draw(t, "notSafeToStop")
+
+			dec := computeAutoStopDecision(spec, policy, status,
+				AutoStopObservation{NotSafeToStop: notSafe}, referenceTime)
+
+			if dec.NewLastActivityTime != nil {
+				t.Fatalf("an idle engine's activity timestamp must not move: %+v", dec)
+			}
+			if notSafe {
+				if dec.ScaleAction || dec.DesiredReplicas != replicas ||
+					dec.Reason != AutoStopReasonNotSafeToStop {
+					t.Fatalf("idle but not safe to stop must hold %d replicas: %+v", replicas, dec)
+				}
+				return
+			}
+			if !dec.ScaleAction || dec.DesiredReplicas != idleReplicas || dec.Reason != AutoStopReasonIdle {
+				t.Fatalf("idle and safe to stop must scale %d -> %d: %+v", replicas, idleReplicas, dec)
+			}
+		})
+	})
 	t.Run("interactions", func(t *testing.T) {
 		rapid.Check(t, func(t *rapid.T) {
 			in := drawAutoStopInput(t)
@@ -182,6 +220,7 @@ func drawAutoStopInput(t *rapid.T) autoStopInput {
 
 	active := int64(rapid.IntRange(0, 100).Draw(t, "activeQueries"))
 	scrapeFailed := rapid.Bool().Draw(t, "scrapeFailed")
+	notSafeToStop := rapid.Bool().Draw(t, "notSafeToStop")
 	var wakeAt *time.Time
 	wakeFresh := false
 	if rapid.Bool().Draw(t, "hasWakeStamp") {
@@ -213,6 +252,7 @@ func drawAutoStopInput(t *rapid.T) autoStopInput {
 	obs := AutoStopObservation{
 		ActiveQueries:   active,
 		ScrapeFailed:    scrapeFailed,
+		NotSafeToStop:   notSafeToStop,
 		WakeRequestedAt: wakeAt,
 	}
 
@@ -326,7 +366,8 @@ func isKnownAutoStopReason(r string) bool {
 		AutoStopReasonScrapeFailed,
 		AutoStopReasonIdle,
 		AutoStopReasonWakeRequested,
-		AutoStopReasonInitializing:
+		AutoStopReasonInitializing,
+		AutoStopReasonNotSafeToStop:
 		return true
 	}
 	return false
@@ -436,9 +477,26 @@ func assertAutoStopPrecedence(t *rapid.T, in autoStopInput, dec AutoStopDecision
 		return
 	}
 
-	// Rule 8: idle-timeout reached AND above floor -> scale down.
+	// Rule 8: idle-timeout reached AND above floor -> scale down, unless
+	// the engine is not safe to stop: then no scale, and the idle history
+	// is left alone.
 	idleFor := referenceTime.Sub(in.status.LastActivityTime.Time)
 	if idleFor >= in.idleTimeout && in.spec.Replicas > in.idleReplicas {
+		if in.obs.NotSafeToStop {
+			if dec.Reason != AutoStopReasonNotSafeToStop {
+				t.Fatalf("idle but not safe to stop, Reason = %q, want %q",
+					dec.Reason, AutoStopReasonNotSafeToStop)
+			}
+			if dec.DesiredReplicas != in.spec.Replicas {
+				t.Fatalf("idle but not safe to stop, DesiredReplicas = %d, want unchanged %d",
+					dec.DesiredReplicas, in.spec.Replicas)
+			}
+			if dec.NewLastActivityTime != nil {
+				t.Fatalf("idle but not safe to stop, NewLastActivityTime = %+v, want nil",
+					dec.NewLastActivityTime)
+			}
+			return
+		}
 		if dec.Reason != AutoStopReasonIdle {
 			t.Fatalf("idleFor=%s >= IdleTimeout=%s and replicas=%d > min=%d, Reason = %q, want %q",
 				idleFor, in.idleTimeout, in.spec.Replicas, in.idleReplicas,
