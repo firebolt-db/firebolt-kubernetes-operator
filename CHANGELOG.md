@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-v0.17.17...firebolt-operator-v0.18.0) (2026-12-18)
+
+
+### Features
+
+* **controller:** keep an idle engine up while it is not safe to stop (FB-6279) ([#359](https://github.com/firebolt-db/firebolt-kubernetes-operator/issues/359)) ([a327481](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/a3274814dad3b6b2a7997ffd264ab91c94834ff3))
+
 ## [0.17.17](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-v0.17.16...firebolt-operator-v0.17.17) (2026-12-18)
 
 
