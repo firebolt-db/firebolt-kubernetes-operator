@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.18.0](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-v0.17.17...firebolt-operator-v0.18.0) (2026-12-21)
+
+
+### Features
+
+* **controller:** keep an idle engine up while it is not safe to stop (FB-6279) ([#359](https://github.com/firebolt-db/firebolt-kubernetes-operator/issues/359)) ([a327481](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/a3274814dad3b6b2a7997ffd264ab91c94834ff3))
+
+
+### Dependencies
+
+* **deps:** bump engine/metadata to 5.0.0-pre.0.20261221081559.ca4f4c838e02 ([#361](https://github.com/firebolt-db/firebolt-kubernetes-operator/issues/361)) ([236856a](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/236856aa6fcfff8b35acf68698732d385a8a61b9))
+
 ## [0.17.17](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-v0.17.16...firebolt-operator-v0.17.17) (2026-12-18)
 
 
