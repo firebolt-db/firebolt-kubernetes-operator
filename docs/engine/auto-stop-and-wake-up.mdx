@@ -52,7 +52,7 @@ Each Engine pod also reports whether it is safe to stop. A pod is not safe to st
 
 The wait has no time limit: an Engine whose maintenance never finishes is not stopped by auto-stop. To stop it anyway, set `spec.replicas` to the idle replica count.
 
-Stop readiness applies only to the auto-stop decision. A rollout, a schedule window, or an edit to `spec.replicas` replaces or removes pods without waiting for maintenance.
+This unbounded hold applies only to the auto-stop decision. Once replicas change, for any reason, the old generation retires through the graceful drain check, which waits up to 5 minutes for maintenance to finish. Recreate rollouts and Engines with `drainCheckEnabled: false` skip that wait. See [Configure graceful drain checks](./engine-rollouts#configure-graceful-drain-checks).
 
 Engine images that don't report stop readiness are scaled down on idle duration alone. A stop-readiness value that is present but invalid is treated like a failed scrape.
 
