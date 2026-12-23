@@ -156,7 +156,7 @@ func TestReconcileDraining_BusyPodBlocksCleanup(t *testing.T) {
 		if res.RequeueAfter != drainInterval {
 			t.Fatalf("Reconcile #%d (busy): RequeueAfter = %v, want the drain-check interval %v", i, res.RequeueAfter, drainInterval)
 		}
-		got := drainBlockGetEngine(t, cli, engName, ns)
+		got := drainBlockGetEngine(t, cli, req.NamespacedName)
 		if got.Status.Phase != computev1alpha1.PhaseDraining {
 			t.Fatalf("Reconcile #%d (busy): phase = %q, want draining — a busy pod was released", i, got.Status.Phase)
 		}
@@ -177,7 +177,7 @@ func TestReconcileDraining_BusyPodBlocksCleanup(t *testing.T) {
 		if _, err := r.Reconcile(context.Background(), req); err != nil {
 			t.Fatalf("Reconcile #%d (maintenance): %v", i, err)
 		}
-		got := drainBlockGetEngine(t, cli, engName, ns)
+		got := drainBlockGetEngine(t, cli, req.NamespacedName)
 		if got.Status.Phase != computev1alpha1.PhaseDraining {
 			t.Fatalf("Reconcile #%d (maintenance): phase = %q, want draining — a pod running maintenance was released", i, got.Status.Phase)
 		}
@@ -193,7 +193,7 @@ func TestReconcileDraining_BusyPodBlocksCleanup(t *testing.T) {
 	// Phase 3: the maintenance timeout elapses with the pod still not safe
 	// to stop. The next reconciles must advance through cleaning and delete
 	// the old generation's StatefulSet.
-	expired := drainBlockGetEngine(t, cli, engName, ns)
+	expired := drainBlockGetEngine(t, cli, req.NamespacedName)
 	backdated := metav1.NewTime(time.Now().Add(-DrainMaintenanceTimeout - time.Second))
 	expired.Status.DrainingSince = &backdated
 	if err := cli.Status().Update(context.Background(), expired); err != nil {
@@ -205,7 +205,7 @@ func TestReconcileDraining_BusyPodBlocksCleanup(t *testing.T) {
 		if _, err := r.Reconcile(context.Background(), req); err != nil {
 			t.Fatalf("Reconcile (maintenance timed out): %v", err)
 		}
-		got := drainBlockGetEngine(t, cli, engName, ns)
+		got := drainBlockGetEngine(t, cli, req.NamespacedName)
 		if got.Status.Phase == computev1alpha1.PhaseStable {
 			break
 		}
@@ -214,7 +214,7 @@ func TestReconcileDraining_BusyPodBlocksCleanup(t *testing.T) {
 		}
 	}
 
-	got := drainBlockGetEngine(t, cli, engName, ns)
+	got := drainBlockGetEngine(t, cli, req.NamespacedName)
 	if got.Status.DrainingGeneration != nil {
 		t.Errorf("drainingGeneration = %v after cleanup, want nil", *got.Status.DrainingGeneration)
 	}
@@ -264,10 +264,10 @@ func drainBlockSTS(name, ns, engName string, gen int) *appsv1.StatefulSet {
 	}
 }
 
-func drainBlockGetEngine(t *testing.T, cli client.Client, name, ns string) *computev1alpha1.FireboltEngine {
+func drainBlockGetEngine(t *testing.T, cli client.Client, key types.NamespacedName) *computev1alpha1.FireboltEngine {
 	t.Helper()
 	engine := &computev1alpha1.FireboltEngine{}
-	if err := cli.Get(context.Background(), types.NamespacedName{Name: name, Namespace: ns}, engine); err != nil {
+	if err := cli.Get(context.Background(), key, engine); err != nil {
 		t.Fatalf("Get engine: %v", err)
 	}
 	return engine

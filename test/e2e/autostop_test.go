@@ -29,6 +29,7 @@ import (
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 
 	computev1alpha1 "github.com/firebolt-db/firebolt-kubernetes-operator/api/v1alpha1"
 	"github.com/firebolt-db/firebolt-kubernetes-operator/internal/controller"
@@ -349,6 +350,7 @@ var _ = Describe("Firebolt Engine AutoStop", func() {
 			By("Stopping the engine by hand, which retires the generation through the drain check")
 			Expect(retryOnConflict(ctx, engineName, func(engine *computev1alpha1.FireboltEngine) {
 				engine.Spec.AutoStop = nil
+				engine.Spec.DrainCheckEnabled = ptr.To(true)
 				engine.Spec.Replicas = 0
 			})).To(Succeed())
 
