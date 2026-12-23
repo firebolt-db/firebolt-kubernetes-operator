@@ -37,8 +37,11 @@
 \*     It is reset to FALSE whenever currentGen is bumped. For spec.replicas=0
 \*     the real code returns allReady=true vacuously; the model still requires
 \*     EnvPodsReady to fire, which is sound (a superset of real behaviors).
-\*   - podsDrained is a boolean abstraction of "draining gen has zero queries".
-\*     It is reset to FALSE whenever drainingGen is set.
+\*   - podsDrained is a boolean abstraction of "draining gen has zero queries,
+\*     and either no maintenance or an expired maintenance wait". The wait's clock
+\*     (status.drainingSince) is not modelled; EnvPodsDrained firing at any
+\*     point covers both outcomes. It is reset to FALSE whenever drainingGen
+\*     is set.
 \*   - stsSpecVer[g] = -1 means no STS for generation g exists.
 \*     stsSpecVer[g] >= 0 means the STS exists and was built from spec version g.
 \*   - specWantsStop is a boolean abstraction of "current spec.replicas == 0".

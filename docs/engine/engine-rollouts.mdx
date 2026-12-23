@@ -36,12 +36,15 @@ During pod termination, the Engine readiness endpoint stops advertising the pod 
 
 ## Configure graceful drain checks
 
-During a graceful rollout, the Firebolt Operator waits until old-generation pods report no running or suspended queries. It reads these Engine metrics:
+During a graceful rollout, the Firebolt Operator waits until old-generation pods report no running or suspended queries and no running maintenance tasks, such as auto-vacuum. It reads these Engine metrics:
 
 - `firebolt_running_queries`
 - `firebolt_suspended_queries`
+- `firebolt_safe_to_stop`
 
-A pod is drained when their sum is zero.
+A pod is drained when the sum of the two query metrics is zero and `firebolt_safe_to_stop` is `1`. The wait for queries has no time limit. The wait for maintenance does: once 5 minutes have passed since the drain started (`status.drainingSince`), a pod with no queries left is removed even while it reports `firebolt_safe_to_stop` as `0`, and the Engine finishes or cancels the maintenance during shutdown. The Firebolt Operator logs that it stopped waiting; it does not report this in Engine status.
+
+Engine images that don't report `firebolt_safe_to_stop` are drained on the query metrics alone.
 
 | Field | Default | Description |
 |---|---|---|
@@ -58,4 +61,4 @@ Drain checks and auto-stop use `FireboltInstance.spec.metricScrapeMode`:
 - `PodIP` connects directly to each Engine pod and is the default.
 - `ApiserverProxy` uses the Kubernetes API server `pods/proxy` endpoint. Enable Helm value `rbac.apiserverProxyGrant=true` for this mode.
 
-If a drain scrape fails or a required metric is missing, the Firebolt Operator keeps the old generation and reports `Ready=False` with reason `DrainCheckFailing`. Fix pod network reachability, metrics availability, or the API-server proxy permission before retrying. To accept interrupted queries and continue immediately, set `spec.rollout: recreate`.
+If a drain scrape fails, a required metric is missing, or `firebolt_safe_to_stop` is present but is not an unlabeled `0` or `1`, the Firebolt Operator keeps the old generation and reports `Ready=False` with reason `DrainCheckFailing`. Fix pod network reachability, metrics availability, or the API-server proxy permission before retrying. To accept interrupted queries and continue immediately, set `spec.rollout: recreate`.

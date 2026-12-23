@@ -45,8 +45,10 @@ import (
 // (not isPodDrained in isolation, which engine_scrape_test.go already pins)
 // through the draining phase against a live metrics endpoint: a draining-
 // generation pod reporting active queries must hold the engine in draining
-// with the drain-check requeue, and only after the gauges read zero may the
-// reconciler advance to cleaning and delete the old generation's resources.
+// with the drain-check requeue. Once queries finish, a pod reporting
+// firebolt_safe_to_stop=0 keeps holding it until DrainMaintenanceTimeout has
+// passed since status.drainingSince; only then may the reconciler advance to
+// cleaning and delete the old generation's resources.
 //
 // Transport: the default PodIP scrape mode dials http://<PodIP>:9090/metrics
 // with plain HTTP, so the test points the fixture pod's status.podIP at
@@ -166,14 +168,42 @@ func TestReconcileDraining_BusyPodBlocksCleanup(t *testing.T) {
 		}
 	}
 
-	// Phase 2: queries finish. The next reconciles must advance through
-	// cleaning and delete the old generation's StatefulSet.
-	body.Store("firebolt_running_queries 0\nfirebolt_suspended_queries 0\n")
+	// Phase 2: queries finish but the pod still runs maintenance. Within
+	// the maintenance timeout that keeps the generation draining, and the
+	// drain start recorded for the timeout stays put across reconciles.
+	body.Store("firebolt_running_queries 0\nfirebolt_suspended_queries 0\nfirebolt_safe_to_stop 0\n")
+	var drainingSince *metav1.Time
+	for i := 0; i < 3; i++ {
+		if _, err := r.Reconcile(context.Background(), req); err != nil {
+			t.Fatalf("Reconcile #%d (maintenance): %v", i, err)
+		}
+		got := drainBlockGetEngine(t, cli, engName, ns)
+		if got.Status.Phase != computev1alpha1.PhaseDraining {
+			t.Fatalf("Reconcile #%d (maintenance): phase = %q, want draining — a pod running maintenance was released", i, got.Status.Phase)
+		}
+		if got.Status.DrainingSince == nil {
+			t.Fatalf("Reconcile #%d (maintenance): drainingSince unset while draining", i)
+		}
+		if drainingSince != nil && !got.Status.DrainingSince.Equal(drainingSince) {
+			t.Fatalf("Reconcile #%d (maintenance): drainingSince moved from %v to %v", i, drainingSince, got.Status.DrainingSince)
+		}
+		drainingSince = got.Status.DrainingSince
+	}
+
+	// Phase 3: the maintenance timeout elapses with the pod still not safe
+	// to stop. The next reconciles must advance through cleaning and delete
+	// the old generation's StatefulSet.
+	expired := drainBlockGetEngine(t, cli, engName, ns)
+	backdated := metav1.NewTime(time.Now().Add(-DrainMaintenanceTimeout - time.Second))
+	expired.Status.DrainingSince = &backdated
+	if err := cli.Status().Update(context.Background(), expired); err != nil {
+		t.Fatalf("backdating drainingSince: %v", err)
+	}
 
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if _, err := r.Reconcile(context.Background(), req); err != nil {
-			t.Fatalf("Reconcile (drained): %v", err)
+			t.Fatalf("Reconcile (maintenance timed out): %v", err)
 		}
 		got := drainBlockGetEngine(t, cli, engName, ns)
 		if got.Status.Phase == computev1alpha1.PhaseStable {
@@ -187,6 +217,9 @@ func TestReconcileDraining_BusyPodBlocksCleanup(t *testing.T) {
 	got := drainBlockGetEngine(t, cli, engName, ns)
 	if got.Status.DrainingGeneration != nil {
 		t.Errorf("drainingGeneration = %v after cleanup, want nil", *got.Status.DrainingGeneration)
+	}
+	if got.Status.DrainingSince != nil {
+		t.Errorf("drainingSince = %v after cleanup, want nil", got.Status.DrainingSince)
 	}
 	err = cli.Get(context.Background(), types.NamespacedName{Name: oldSTS.Name, Namespace: ns}, &appsv1.StatefulSet{})
 	if !errors.IsNotFound(err) {

@@ -31,6 +31,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	computev1alpha1 "github.com/firebolt-db/firebolt-kubernetes-operator/api/v1alpha1"
+	"github.com/firebolt-db/firebolt-kubernetes-operator/internal/controller"
 )
 
 // AutoStop scrapes the Engine's retained idle-duration metric via
@@ -189,7 +190,7 @@ var _ = Describe("Firebolt Engine AutoStop", func() {
 	// the gauge reads 0 during maintenance and the operator holds then.
 	//
 	// User-table auto-vacuum (off by default) is enabled with a 1s scan,
-	// and every job sleeps five minutes before commit, holding the
+	// and every job sleeps twenty minutes before commit, holding the
 	// maintenance guard for the whole sleep; the fb_catalog pipeline is
 	// disabled so catalog churn cannot add jobs. The premise is >128 bad
 	// tablets (the default threshold) from single-row inserts — a lower
@@ -201,15 +202,28 @@ var _ = Describe("Firebolt Engine AutoStop", func() {
 	// sleep interval, so there is no bounded moment at which the gauge
 	// returns to 1. Release is covered by the unit tests and by the
 	// engine-metrics spec's settle assertion instead.
+	//
+	// The second spec reuses the engine while the job still sleeps and
+	// retires its generation: the graceful drain check must hold the old
+	// generation while the pod is not safe to stop, then retire it once
+	// DrainMaintenanceTimeout has passed since status.drainingSince. The
+	// sleep outlasts both specs, so that timeout is the only way out.
 	Describe("AutoStop Stop Readiness", Ordered, func() {
 		const (
 			// Long enough that the vacuum job starts and is sleeping well
 			// before the first stop decision; short enough for the suite.
 			readinessIdleTimeout = 90 * time.Second
-			// Holds the maintenance guard past the idle deadline with a wide
-			// margin, so the hold is observable without racing the job's end.
-			vacuumSleepBeforeCommit = 300 * time.Second
+			// Holds the maintenance guard past the idle deadline and the whole
+			// bounded drain wait with a wide margin, so neither the hold nor
+			// the drain timeout races the job's end.
+			vacuumSleepBeforeCommit = 20 * time.Minute
 			readinessHoldObserve    = 60 * time.Second
+			// drainHoldObserve is how long the retiring generation must stay
+			// draining while maintenance runs; well inside the timeout.
+			drainHoldObserve = 60 * time.Second
+			// drainClockTolerance absorbs status timestamps truncated to
+			// whole seconds; the operator runs in process, so no clock skew.
+			drainClockTolerance = 2 * time.Second
 			// readinessTabletCount exceeds the default
 			// min_bad_tablets_threshold (128) so one vacuum job runs.
 			readinessTabletCount = 150
@@ -276,7 +290,7 @@ var _ = Describe("Firebolt Engine AutoStop", func() {
 			}
 
 			// No query load runs after this point, so a 0 can only come from
-			// maintenance. The job sleeps five minutes before commit, so once
+			// maintenance. The job sleeps twenty minutes before commit, so once
 			// the gauge reads 0 the hold below has its premise for long enough.
 			By("Waiting for maintenance to report the engine not safe to stop")
 			Eventually(func(g Gomega) {
@@ -314,6 +328,57 @@ var _ = Describe("Firebolt Engine AutoStop", func() {
 					"the hold lapsed while maintenance still reports not safe to stop (reason=%s)",
 					engine.Status.AutoStopReason)
 			}, readinessHoldObserve, autoStopPollInterval).Should(Succeed())
+		})
+
+		It("should retire a generation running maintenance only after the bounded drain wait", func() {
+			By("Confirming maintenance still reports the engine not safe to stop")
+			_, activeGen, err := GetEngineGeneration(ctx, engineName)
+			Expect(err).NotTo(HaveOccurred())
+			enginePods, err := EnginePodsForGeneration(ctx, engineName, activeGen)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(enginePods).To(HaveLen(1))
+			podIP := enginePods[0].Status.PodIP
+			Eventually(func(g Gomega) {
+				body, err := scrapeEnginePodMetrics(ctx, clientPod, podIP)
+				g.Expect(err).NotTo(HaveOccurred())
+				safe, ok := parseEngineGauge(body, metricSafeToStop)
+				g.Expect(ok).To(BeTrue(), "%s missing from the engine metrics endpoint", metricSafeToStop)
+				g.Expect(safe).To(Equal(int64(0)), "maintenance ended before the retirement could start")
+			}, 30*time.Second, 2*time.Second).Should(Succeed())
+
+			By("Stopping the engine by hand, which retires the generation through the drain check")
+			Expect(retryOnConflict(ctx, engineName, func(engine *computev1alpha1.FireboltEngine) {
+				engine.Spec.AutoStop = nil
+				engine.Spec.Replicas = 0
+			})).To(Succeed())
+
+			var drainingSince time.Time
+			Eventually(func(g Gomega) {
+				engine, err := GetEngine(ctx, engineName)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(engine.Status.Phase).To(Equal(computev1alpha1.PhaseDraining))
+				g.Expect(engine.Status.DrainingGeneration).NotTo(BeNil())
+				g.Expect(*engine.Status.DrainingGeneration).To(Equal(activeGen))
+				g.Expect(engine.Status.DrainingSince).NotTo(BeNil(), "draining without status.drainingSince")
+				drainingSince = engine.Status.DrainingSince.Time
+			}, clusterTransitionTimeout, pollInterval).Should(Succeed())
+
+			By("Checking the old generation stays draining while maintenance runs")
+			Consistently(func(g Gomega) {
+				engine, err := GetEngine(ctx, engineName)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(engine.Status.Phase).To(Equal(computev1alpha1.PhaseDraining),
+					"a generation running maintenance left draining before the maintenance wait timed out")
+			}, drainHoldObserve, pollInterval).Should(Succeed())
+
+			By("Waiting for the maintenance wait to time out and the engine to stop")
+			Expect(WaitForEnginePhase(ctx, engineName, computev1alpha1.PhaseStopped,
+				time.Until(drainingSince.Add(controller.DrainMaintenanceTimeout))+clusterTransitionTimeout)).To(Succeed())
+			Expect(time.Since(drainingSince)).To(BeNumerically(">=", controller.DrainMaintenanceTimeout-drainClockTolerance),
+				"the generation was retired before the maintenance wait timed out")
+			engine, err := GetEngine(ctx, engineName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(engine.Status.DrainingSince).To(BeNil(), "status.drainingSince left set after the drain ended")
 
 			By("Deleting engine")
 			Expect(DeleteEngine(ctx, engineName)).To(Succeed())

@@ -386,6 +386,7 @@ func (r *FireboltEngineReconciler) checkDrainComplete(ctx context.Context, engin
 	// Build once per drain check; the mode is identical for every pod
 	// in this generation.
 	scraper := r.newPodMetricScraper(ctx, engine)
+	maintenanceWaitOver := drainMaintenanceWaitOver(engine.Status.DrainingSince, time.Now())
 
 	for i := range podList.Items {
 		pod := &podList.Items[i]
@@ -393,7 +394,7 @@ func (r *FireboltEngineReconciler) checkDrainComplete(ctx context.Context, engin
 			continue
 		}
 
-		drained, err := isPodDrained(ctx, scraper, pod)
+		drained, err := isPodDrained(ctx, scraper, pod, maintenanceWaitOver)
 		if err != nil {
 			// Surface the probe failure. See DrainProbeError - the
 			// caller turns this into a ConditionReady=False with
@@ -412,10 +413,18 @@ func (r *FireboltEngineReconciler) checkDrainComplete(ctx context.Context, engin
 	return true, nil
 }
 
+// drainMaintenanceWaitOver reports whether DrainMaintenanceTimeout has
+// elapsed since the drain started.
+func drainMaintenanceWaitOver(drainingSince *metav1.Time, now time.Time) bool {
+	return drainingSince != nil && now.Sub(drainingSince.Time) >= DrainMaintenanceTimeout
+}
+
 // isPodDrained reports whether the engine pod has finished serving
-// queries. The signal is firebolt_running_queries +
+// queries and maintenance. The signals are firebolt_running_queries +
 // firebolt_suspended_queries == 0 (suspended counts idle sessions still
-// holding state, so we wait for both before cutting over).
+// holding state, so we wait for both before cutting over) and
+// firebolt_safe_to_stop == 1. The second is ignored once
+// maintenanceWaitOver is true.
 //
 // Scrape errors propagate; checkDrainComplete wraps them as a
 // DrainProbeError so Reconcile can surface ConditionReady=False with
@@ -424,7 +433,7 @@ func (r *FireboltEngineReconciler) checkDrainComplete(ctx context.Context, engin
 //
 // Free function (not a method) so tests can drive it with a fake
 // scraper without a Reconciler.
-func isPodDrained(ctx context.Context, scraper podMetricScraper, pod *corev1.Pod) (bool, error) {
+func isPodDrained(ctx context.Context, scraper podMetricScraper, pod *corev1.Pod, maintenanceWaitOver bool) (bool, error) {
 	if pod.Status.Phase != corev1.PodRunning {
 		return true, nil
 	}
@@ -442,8 +451,25 @@ func isPodDrained(ctx context.Context, scraper podMetricScraper, pod *corev1.Pod
 			pod.Name, runningOK, suspendedOK,
 		)
 	}
+	safeToStop, err := parseSafeToStop(raw, pod.Name)
+	if err != nil {
+		return false, err
+	}
 
-	return running == 0 && suspended == 0, nil
+	if running != 0 || suspended != 0 {
+		return false, nil
+	}
+	if safeToStop {
+		return true, nil
+	}
+	if !maintenanceWaitOver {
+		logf.FromContext(ctx).Info("Pod has no queries but is not safe to stop; waiting for maintenance",
+			"pod", pod.Name, "timeout", DrainMaintenanceTimeout)
+		return false, nil
+	}
+	logf.FromContext(ctx).Info("Maintenance wait timed out; retiring pod while it is not safe to stop",
+		"pod", pod.Name, "timeout", DrainMaintenanceTimeout)
+	return true, nil
 }
 
 // latestStatefulSetWarning returns the most recent Warning event recorded
