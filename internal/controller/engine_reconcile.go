@@ -333,8 +333,22 @@ func computeEngineReconcile(
 	result.Status.ReadyReplicas = current.ActivePodReady
 
 	now := metav1.Now()
+	syncDrainingSince(status, &result.Status, now)
 	result.Status.LastReconciled = &now
 	return result
+}
+
+// syncDrainingSince stamps drainingSince when a generation starts draining
+// and clears it when none is.
+func syncDrainingSince(prev, next *computev1alpha1.FireboltEngineStatus, now metav1.Time) {
+	switch {
+	case next.DrainingGeneration == nil:
+		next.DrainingSince = nil
+	case next.DrainingSince == nil,
+		prev.DrainingGeneration == nil,
+		*prev.DrainingGeneration != *next.DrainingGeneration:
+		next.DrainingSince = &now
+	}
 }
 
 // terminalPhase returns the phase a reconciled engine should rest in

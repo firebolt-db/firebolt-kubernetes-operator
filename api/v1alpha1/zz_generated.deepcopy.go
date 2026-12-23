@@ -755,6 +755,10 @@ func (in *FireboltEngineStatus) DeepCopyInto(out *FireboltEngineStatus) {
 		*out = new(int)
 		**out = **in
 	}
+	if in.DrainingSince != nil {
+		in, out := &in.DrainingSince, &out.DrainingSince
+		*out = (*in).DeepCopy()
+	}
 	if in.LastReconciled != nil {
 		in, out := &in.LastReconciled, &out.LastReconciled
 		*out = (*in).DeepCopy()

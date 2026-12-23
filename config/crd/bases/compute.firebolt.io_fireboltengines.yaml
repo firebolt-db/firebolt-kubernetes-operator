@@ -9361,6 +9361,10 @@ spec:
                 description: DrainingGeneration is the generation being drained, if
                   any.
                 type: integer
+              drainingSince:
+                description: DrainingSince is when DrainingGeneration started draining.
+                format: date-time
+                type: string
               lastActivityTime:
                 description: |-
                   LastActivityTime is derived from the Engine's auto-stop idle-duration
