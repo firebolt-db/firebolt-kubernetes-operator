@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.1](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-v0.18.0...firebolt-operator-v0.18.1) (2026-12-23)
+
+
+### Dependencies
+
+* **deps:** bump the go group across 1 directory with 7 updates ([#362](https://github.com/firebolt-db/firebolt-kubernetes-operator/issues/362)) ([cf1b818](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/cf1b818b21b70fa08948199d65eb898807491e8f))
+
 ## [0.18.0](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-v0.17.17...firebolt-operator-v0.18.0) (2026-12-21)
 
 
