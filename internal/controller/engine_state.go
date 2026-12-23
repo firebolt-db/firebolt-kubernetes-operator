@@ -546,6 +546,22 @@ func parsePrometheusValue(body []byte, name string) (float64, bool) {
 	return v, found && valid
 }
 
+// parseSafeToStop reads firebolt_safe_to_stop. An absent metric reads as
+// safe; a present one must be an unlabeled 0 or 1.
+func parseSafeToStop(body []byte, podName string) (bool, error) {
+	value, found, valid := parsePrometheusSample(body, MetricSafeToStop)
+	if !found {
+		return true, nil
+	}
+	if !valid {
+		return false, fmt.Errorf("stop-readiness metric unreadable on pod %s", podName)
+	}
+	if value != 0 && value != 1 {
+		return false, fmt.Errorf("stop-readiness metric on pod %s is %v, want 0 or 1", podName, value)
+	}
+	return value == 1, nil
+}
+
 // parsePrometheusSample is parsePrometheusValue for callers that treat an
 // absent metric differently from one that is present but unreadable. found
 // reports that the body names the metric at all; valid, that an unlabeled
