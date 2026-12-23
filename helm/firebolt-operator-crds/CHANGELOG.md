@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.0](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-crds-chart-0.9.5...firebolt-operator-crds-chart-0.10.0) (2026-12-23)
+
+
+### Features
+
+* **controller:** keep an idle engine up while it is not safe to stop (FB-6279) ([#359](https://github.com/firebolt-db/firebolt-kubernetes-operator/issues/359)) ([a327481](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/a3274814dad3b6b2a7997ffd264ab91c94834ff3))
+
+
+### Bug Fixes
+
+* **controller:** only protect metadata_endpoint under instance.multi_engine (FB-6285) ([ca03b0c](https://github.com/firebolt-db/firebolt-kubernetes-operator/commit/ca03b0c68b7662c24eb7910686ffe6cf3703c853))
+
 ## [0.9.5](https://github.com/firebolt-db/firebolt-kubernetes-operator/compare/firebolt-operator-crds-chart-0.9.4...firebolt-operator-crds-chart-0.9.5) (2026-11-12)
 
 
