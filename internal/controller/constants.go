@@ -188,6 +188,10 @@ const (
 	// DefaultDrainCheckInterval is how often the operator polls draining pods.
 	DefaultDrainCheckInterval = 5 * time.Second
 
+	// DrainMaintenanceTimeout bounds how long the drain check waits for
+	// maintenance, measured from status.drainingSince.
+	DrainMaintenanceTimeout = 5 * time.Minute
+
 	// GCMaxDeletesPerPass caps how many orphaned objects gcOrphanedResources
 	// deletes in one reconcile. An engine that churned generations for hours can
 	// leave tens of thousands of them, and the controller runs one reconcile at a
@@ -215,8 +219,9 @@ const (
 	// HealthPort is the port exposing health endpoints on engine pods.
 	HealthPort = 8122
 	// MetricsPort is the port exposing Prometheus metrics on engine pods.
-	// The operator scrapes firebolt_running_queries and firebolt_suspended_queries
-	// here via the Kubernetes pod-proxy subresource to drive the drain check.
+	// The operator scrapes firebolt_running_queries, firebolt_suspended_queries,
+	// and firebolt_safe_to_stop here via the Kubernetes pod-proxy subresource to
+	// drive the drain check.
 	MetricsPort = 9090
 	// MetricsPath is the HTTP path exposing Prometheus metrics on engine pods.
 	MetricsPath = "/metrics"

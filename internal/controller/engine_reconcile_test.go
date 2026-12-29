@@ -796,6 +796,82 @@ func TestComputeEngineReconcile_S3_DrainingNilDrainingGeneration(t *testing.T) {
 	}
 }
 
+// TestSyncDrainingSince pins the drain-start timestamp to the draining
+// generation: stamped on entry or on a change of generation, backfilled when
+// missing, carried while the same generation drains, and cleared with it.
+func TestSyncDrainingSince(t *testing.T) {
+	gen := func(g int) *int { return &g }
+	earlier := metav1.NewTime(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	now := metav1.NewTime(earlier.Add(time.Hour))
+
+	tests := []struct {
+		name     string
+		prevGen  *int
+		nextGen  *int
+		carried  *metav1.Time
+		wantTime *metav1.Time
+	}{
+		{name: "no drain stays unset", wantTime: nil},
+		{name: "drain starts", nextGen: gen(0), wantTime: &now},
+		{name: "same generation keeps its start", prevGen: gen(0), nextGen: gen(0), carried: &earlier, wantTime: &earlier},
+		{name: "missing start is backfilled", prevGen: gen(0), nextGen: gen(0), wantTime: &now},
+		{name: "different generation restarts", prevGen: gen(0), nextGen: gen(1), carried: &earlier, wantTime: &now},
+		{name: "drain ends clears", prevGen: gen(0), carried: &earlier, wantTime: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			prev := &computev1alpha1.FireboltEngineStatus{DrainingGeneration: tt.prevGen, DrainingSince: tt.carried}
+			next := prev.DeepCopy()
+			next.DrainingGeneration = tt.nextGen
+			syncDrainingSince(prev, next, now)
+			switch {
+			case tt.wantTime == nil && next.DrainingSince != nil:
+				t.Errorf("DrainingSince = %v, want unset", next.DrainingSince)
+			case tt.wantTime != nil && (next.DrainingSince == nil || !next.DrainingSince.Equal(tt.wantTime)):
+				t.Errorf("DrainingSince = %v, want %v", next.DrainingSince, tt.wantTime)
+			}
+		})
+	}
+}
+
+func TestComputeEngineReconcile_DrainingSinceFollowsTransitions(t *testing.T) {
+	spec := testSpec()
+
+	// Switching hands the old generation to draining and stamps the start.
+	switching := &computev1alpha1.FireboltEngineStatus{
+		Phase:             computev1alpha1.PhaseSwitching,
+		CurrentGeneration: 1,
+		ActiveGeneration:  0,
+	}
+	current := EngineState{
+		ClusterService:          makeClusterSvc(testEngineName, 1),
+		ClusterServiceTargetGen: 1,
+	}
+	result := computeEngineReconcile(spec, switching, current, testEngineName, testNamespace, 2, testInstanceInfo(), nil)
+	if result.Status.Phase != computev1alpha1.PhaseDraining || result.Status.DrainingSince == nil {
+		t.Fatalf("switch: phase=%s drainingSince=%v, want Draining with a start time",
+			result.Status.Phase, result.Status.DrainingSince)
+	}
+	started := *result.Status.DrainingSince
+
+	// Waiting on the same generation carries the start forward.
+	draining := result.Status.DeepCopy()
+	result = computeEngineReconcile(spec, draining, EngineState{DrainingSTS: makeSTS(testEngineName, 0, 3)},
+		testEngineName, testNamespace, 2, testInstanceInfo(), nil)
+	if result.Status.DrainingSince == nil || !result.Status.DrainingSince.Equal(&started) {
+		t.Fatalf("draining: drainingSince=%v, want %v", result.Status.DrainingSince, started)
+	}
+
+	// Cleaning releases the generation and the start with it.
+	cleaning := result.Status.DeepCopy()
+	cleaning.Phase = computev1alpha1.PhaseCleaning
+	result = computeEngineReconcile(spec, cleaning, EngineState{}, testEngineName, testNamespace, 2, testInstanceInfo(), nil)
+	if result.Status.DrainingGeneration != nil || result.Status.DrainingSince != nil {
+		t.Fatalf("cleaning: drainingGeneration=%v drainingSince=%v, want both unset",
+			result.Status.DrainingGeneration, result.Status.DrainingSince)
+	}
+}
+
 func TestComputeEngineReconcile_S3_DrainingCustomInterval(t *testing.T) {
 	drainingGen := 0
 	spec := testSpec()

@@ -511,6 +511,10 @@ type FireboltEngineStatus struct {
 	// +optional
 	DrainingGeneration *int `json:"drainingGeneration,omitempty"`
 
+	// DrainingSince is when DrainingGeneration started draining.
+	// +optional
+	DrainingSince *metav1.Time `json:"drainingSince,omitempty"`
+
 	// Phase is the current lifecycle phase of the engine.
 	// +optional
 	Phase EnginePhase `json:"phase,omitempty"`

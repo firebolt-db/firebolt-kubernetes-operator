@@ -538,12 +538,78 @@ func TestIsPodDrained_FakeScraper(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			scraper := &fakeScraper{resp: []byte(tt.body)}
-			drained, err := isPodDrained(context.Background(), scraper, pod)
+			drained, err := isPodDrained(context.Background(), scraper, pod, false)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("err: want=%v got=%v", tt.wantErr, err)
 			}
 			if !tt.wantErr && drained != tt.wantDrained {
 				t.Errorf("drained: want=%v got=%v", tt.wantDrained, drained)
+			}
+		})
+	}
+}
+
+// TestIsPodDrained_Maintenance pins the maintenance half of the drain
+// check: firebolt_safe_to_stop must read 1 (or be absent) until the
+// maintenance wait is over, while running queries block regardless of it.
+func TestIsPodDrained_Maintenance(t *testing.T) {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "engine-0", Namespace: "ns"},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.0.0.1"},
+	}
+	const idle = "firebolt_running_queries 0\nfirebolt_suspended_queries 0\n"
+	const busy = "firebolt_running_queries 1\nfirebolt_suspended_queries 0\n"
+
+	tests := []struct {
+		name        string
+		body        string
+		waitOver    bool
+		wantDrained bool
+		wantErr     bool
+	}{
+		{name: "metric absent -> drained", body: idle, wantDrained: true},
+		{name: "safe to stop -> drained", body: idle + "firebolt_safe_to_stop 1\n", wantDrained: true},
+		{name: "maintenance within timeout -> not drained", body: idle + "firebolt_safe_to_stop 0\n", wantDrained: false},
+		{name: "maintenance past timeout -> drained", body: idle + "firebolt_safe_to_stop 0\n", waitOver: true, wantDrained: true},
+		{name: "queries past timeout -> not drained", body: busy + "firebolt_safe_to_stop 0\n", waitOver: true, wantDrained: false},
+		{name: "queries with safe to stop -> not drained", body: busy + "firebolt_safe_to_stop 1\n", wantDrained: false},
+		{name: "out of range -> error", body: idle + "firebolt_safe_to_stop 2\n", wantErr: true},
+		{name: "unparsable -> error", body: idle + "firebolt_safe_to_stop yes\n", wantErr: true},
+		{name: "labeled only -> error", body: idle + "firebolt_safe_to_stop{node=\"0\"} 1\n", wantErr: true},
+		{name: "invalid past timeout -> error", body: idle + "firebolt_safe_to_stop NaN\n", waitOver: true, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scraper := &fakeScraper{resp: []byte(tt.body)}
+			drained, err := isPodDrained(context.Background(), scraper, pod, tt.waitOver)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err: want=%v got=%v", tt.wantErr, err)
+			}
+			if !tt.wantErr && drained != tt.wantDrained {
+				t.Errorf("drained: want=%v got=%v", tt.wantDrained, drained)
+			}
+		})
+	}
+}
+
+func TestDrainMaintenanceWaitOver(t *testing.T) {
+	start := metav1.NewTime(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	tests := []struct {
+		name  string
+		since *metav1.Time
+		now   time.Time
+		want  bool
+	}{
+		{name: "no recorded start", since: nil, now: start.Add(time.Hour), want: false},
+		{name: "just started", since: &start, now: start.Time, want: false},
+		{name: "before the timeout", since: &start, now: start.Add(DrainMaintenanceTimeout - time.Second), want: false},
+		{name: "at the timeout", since: &start, now: start.Add(DrainMaintenanceTimeout), want: true},
+		{name: "past the timeout", since: &start, now: start.Add(DrainMaintenanceTimeout + time.Minute), want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := drainMaintenanceWaitOver(tt.since, tt.now); got != tt.want {
+				t.Errorf("drainMaintenanceWaitOver = %v, want %v", got, tt.want)
 			}
 		})
 	}

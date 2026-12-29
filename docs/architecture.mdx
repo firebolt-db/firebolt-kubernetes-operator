@@ -77,7 +77,7 @@ The Firebolt Operator applies Engine changes with blue-green generations:
 1. It creates the desired generation.
 2. It waits for all pods and readiness-aware sidecars to become ready.
 3. It switches the Engine Service to the new generation.
-4. For a graceful rollout, it waits for queries on the old generation to drain.
+4. For a graceful rollout, it waits for queries on the old generation to drain, and for up to 5 minutes for running maintenance tasks to finish.
 5. It removes the old generation.
 
 The active generation remains available while the replacement starts. Plan cluster capacity for both generations to coexist during a rollout. See [Engine scaling](./engine/engine-scaling) and [Engine rollouts](./engine/engine-rollouts).
@@ -86,7 +86,7 @@ Auto-stop reads the eligibility-filtered idle duration from every active-generat
 
 Each pod also reports whether it is safe to stop, which is false while it runs eligible queries or maintenance tasks. Maintenance does not reset the idle duration. Once the idle timeout has elapsed, one pod that is not safe to stop keeps the Engine at its current replicas. This hold is not counted as activity, so the Engine scales down at the first successful check after every pod is safe to stop. A failed check during the hold still refreshes the stored activity timestamp and restarts the idle timeout. An Engine image that does not report stop readiness is scaled down on idle duration alone. A stop-readiness value that is present but is not an unlabeled `0` or `1` fails the check.
 
-Stop readiness is read only when auto-stop decides to scale down. The hold has no time limit. Schedule windows, rollouts, drain checks, and edits to `spec.replicas` do not read it.
+The auto-stop hold has no time limit. The graceful drain check also reads stop readiness, with a time limit: after the old generation has no queries left, it waits up to 5 minutes from the start of the drain for maintenance to finish, then removes the pods anyway. This wait applies to every graceful retirement, including the one that follows an auto-stop scale-down. Recreate rollouts and Engines with `drainCheckEnabled: false` skip it.
 
 The first successful check uses the Engine's existing idle history, including when you re-enable auto-stop. It can scale down an already-idle Engine immediately. A failed check refreshes the stored activity timestamp. An older Engine observation cannot erase that grace period.
 

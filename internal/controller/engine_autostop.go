@@ -749,17 +749,9 @@ func scrapePodAutoStopActivity(
 			"auto-stop idle metric missing or invalid on pod %s", pod.Name)
 	}
 
-	safeToStop := true
-	if value, found, valid := parsePrometheusSample(raw, MetricSafeToStop); found {
-		if !valid {
-			return autoStopActivity{}, fmt.Errorf(
-				"stop-readiness metric unreadable on pod %s", pod.Name)
-		}
-		if value != 0 && value != 1 {
-			return autoStopActivity{}, fmt.Errorf(
-				"stop-readiness metric on pod %s is %v, want 0 or 1", pod.Name, value)
-		}
-		safeToStop = value == 1
+	safeToStop, err := parseSafeToStop(raw, pod.Name)
+	if err != nil {
+		return autoStopActivity{}, err
 	}
 
 	return autoStopActivity{
